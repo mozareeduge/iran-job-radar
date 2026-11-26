@@ -497,7 +497,8 @@ def report(a):
 
 
 def serve(a):
-    srv = RP.serve(P.workspace_path(a.workspace), a.port); out(f"serving http://127.0.0.1:{a.port}/  (Ctrl+C to stop; localhost only)")
+    srv = RP.serve(P.workspace_path(a.workspace), a.port)
+    out(f"serving http://127.0.0.1:{srv.server_address[1]}/  (Ctrl+C to stop; localhost only)")
     try: srv.serve_forever()
     except KeyboardInterrupt: pass
     return 0

@@ -56,6 +56,30 @@ EMP_WORDS = (("part", "part-time"), ("پاره", "part-time"), ("internship", "i
              ("کارآموز", "internship"), ("project", "contract"), ("پروژه", "contract"), ("contract", "contract"),
              ("قرارداد", "contract"), ("full-time", "full-time"), ("fulltime", "full-time"), ("تمام وقت", "full-time"))
 NUMERIC = re.compile(r"^[\d,\s.]+(-[\d,\s.]+)?$")
+REL = re.compile(r"(\d+)\s*(دقیقه|ساعت|روز|هفته|ماه|minutes?|mins?|hours?|days?|weeks?|months?)?", re.I)
+
+
+def rel_days(s):
+    """'35 روز پیش', 'tomorrow', '2 days ago' -> whole days before today; no unit means days."""
+    m = REL.search(s or "")
+    if not m:
+        return None
+    n, u = int(m.group(1)), (m.group(2) or "").lower()
+    if any(k in u for k in ("دقیقه", "ساعت", "min", "hour")):
+        return 0                                     # hours/minutes ago = today
+    if any(k in u for k in ("هفته", "week")):
+        return n * 7
+    if any(k in u for k in ("ماه", "month")):
+        return n * 30
+    return n
+
+
+def as_bool(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    return str(v).strip().lower() in ("true", "yes", "1", "expired", "closed", "بسته")
 
 
 def path(ws):
@@ -277,8 +301,9 @@ def money(v, keys=()):
 
 
 def date_of(v, days=False):
-    """Posting date -> ISO YYYY-MM-DD. A number only counts as 'days ago' where the source reports days.
-    Jalali-looking or unclear dates are dropped rather than guessed: a wrong year silently ruins ranking."""
+    """Posting date -> ISO YYYY-MM-DD. A number, or "7 روز پیش", only counts as days-ago where the source
+    reports dates that way; a Jalali-looking or unclear value is dropped rather than guessed (a silently wrong
+    year would ruin the recency score, while a missing date only costs a small bonus)."""
     if isinstance(v, bool) or v in (None, ""):
         return ""
     if isinstance(v, dict):
@@ -289,8 +314,13 @@ def date_of(v, days=False):
         v = int(v)
         return (dt.date.today() - dt.timedelta(days=v)).isoformat() if days else ""
     s = str(v).strip()
-    if days and re.fullmatch(r"\d{1,4}", s):
-        return (dt.date.today() - dt.timedelta(days=int(s))).isoformat()
+    if days:
+        if re.fullmatch(r"\d{1,4}", s):
+            return (dt.date.today() - dt.timedelta(days=int(s))).isoformat()
+        if "پیش" in s or re.search(r"\bago\b", s, re.I):
+            d = rel_days(s)
+            if d is not None:
+                return (dt.date.today() - dt.timedelta(days=d)).isoformat()
     m = re.search(r"(\d{4})-(\d{2})-(\d{2})", s)
     if m and 2000 <= int(m.group(1)) <= 2100:
         return m.group(0)
@@ -371,22 +401,36 @@ def normalize(source, item, detail=None):
     emp_keys = spec.get("emp") or ("employment", "contract", "job_type", "type")
     mode_keys = spec.get("mode_keys") or ()
     money_keys = [k for k in d if any(w in k.lower() for w in ("salary", "budget", "pay", "amount"))]
-    live = True
-    if any(d.get(k) for k in ("expired", "is_expired", "isExpired")):
-        live = False
-    elif isinstance(d.get("open"), bool):
-        live = bool(d["open"])
-    else:
+    live = None
+    flag = next((d[k] for k in ("expired", "is_expired", "isExpired") if d.get(k) is not None), None)
+    if flag is None and d.get("open") is not None:
+        flag = not as_bool(d["open"])
+    if flag is None:
         for k in ("expires", "expires_at", "valid_through", "bidding_ends", "expired_at", "deadline"):
             ex = date_of(d.get(k))
             if ex:
                 live = ex >= dt.date.today().isoformat()
                 break
-    jd = text_of(pick(d, "description", "summary", "contents", "details"))
+        if live is None:                                   # some cards count the days left instead of a flag
+            dl = pick(d, "days_left", "daysLeftUntil")
+            if isinstance(dl, (int, float)) and not isinstance(dl, bool):
+                live = float(dl) >= 0                      # negative counts = past its expiry
+            elif re.fullmatch(r"-?\d+", str(dl).strip()):
+                live = int(str(dl).strip()) >= 0
+    else:
+        live = not as_bool(flag)
+    jd = text_of(pick(d, "description", "summary", "contents", "details", "notes"))
     for k in ("requirements", "requirements_description", "skills", "technologies"):
         extra = text_of(pick(d, k))
         if extra and extra not in jd:
             jd = f"{jd}\n{extra}".strip()
+    salary = money(pick(d, "salary", "budget", "pay", "salary_toman_month", "salary_toman_per_month",
+                        "salary_million_toman", "amount", "advertised_pay"), money_keys)
+    if not salary:
+        lo = pick(d, "pay_min_million_toman", "salary_min_toman", "min_salary", "from")
+        hi = pick(d, "pay_max_million_toman", "salary_max_toman", "max_salary", "to")
+        if any(x not in (None, "", 0, 0.0) for x in (lo, hi)):
+            salary = money({"min": lo, "max": hi}, money_keys)      # split pay fields -> one readable range
     return C.norm_row(
         source=spec["label"],
         source_id=f'{spec.get("prefix", "")}{sid}',
@@ -398,10 +442,10 @@ def normalize(source, item, detail=None):
                           pick(d, *mode_keys)),
         employment=employment_of([pick(d, *emp_keys), d.get("contract"), d.get("job_type")]),
         seniority=seniority_of(pick(d, "seniority", "level", "seniority_level", "level_name")),
-        salary=money(pick(d, "salary", "budget", "pay", "salary_toman_month", "salary_toman_per_month",
-                          "salary_million_toman", "amount", "advertised_pay"), money_keys),
-        posted_at=date_of(pick(d, "posted", "posted_at", "published_at", "datePosted", "date", "activationTime",
-                               "approved_at", "created_at", "publish_time"), days=bool(spec.get("posted_days"))),
+        salary=salary,
+        posted_at=date_of(pick(d, "posted", "posted_at", "published_at", "datePosted", "first_published_at",
+                               "approved_at", "created_at", "publish_time", "date", "activationTime",
+                               "last_activated_at"), days=bool(spec.get("posted_days"))),
         expires_at=date_of(pick(d, "expires", "expires_at", "valid_through", "bidding_ends", "expired_at", "deadline")),
         live=live, jd=jd[:6000])
 

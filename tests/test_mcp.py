@@ -268,3 +268,56 @@ def test_report_discloses_channels_and_unconnected_sources(tmp_path):
     ms = LK.manual_links(P.load(w), auto=auto)
     assert {m["id"] for m in ms} == {"jobvision", "jobinja", "linkedin", "eestekhdam"}   # both routes are kept
     assert [m["id"] for m in ms if m["auto"]] == ["jobvision"]                          # and the report marks the automated one
+
+
+def test_hub_jobvision_fields_as_they_really_arrive():
+    """The hub's JobVision server names things differently from the public one: an ISO stamp under
+    first_published_at, pay split into two numbers, no url key (it says link), and a richer location dict."""
+    card = {"id": 1609758, "title": "Backend Developer", "link": "https://jobvision.ir/jobs/1609758",
+            "company": "دیدار", "city": "تهران", "province": "تهران", "work_type": "تمام وقت",
+            "first_published_at": "2026-11-26T18:33:27Z", "pay_min_million_toman": 40.0,
+            "pay_max_million_toman": 55.0, "remote": False}
+    row = M.normalize("jobvision", card)
+    assert row["url"] == "https://jobvision.ir/jobs/1609758"          # link is a valid url field
+    assert row["posted_at"] == dt.date.today().isoformat()             # ISO stamp parsed out of the middle
+    assert row["salary"] in ("40-55 million Toman/month", "40.0-55.0 million Toman/month")
+    assert row["employment"] == "full-time" and row["live"] is None    # nothing stated = not guessed
+    detail = {"location": {"country": "ایران", "province": "تهران", "city": "تهران", "district": "شهرک غرب"},
+              "employer": {"name": "دیدار", "name_en": "Didar org"}, "expires_at": "2027-01-13T14:52:49",
+              "description": "کار با پایتون", "requirements": "آشنایی با REST"}
+    row2 = M.normalize("jobvision", card, detail)
+    assert row2["location"] == "تهران" and row2["company"] == "دیدار"
+    assert row2["live"] is True and "REST" in row2["jd"]
+
+
+def test_relative_persian_age_only_when_the_source_means_days():
+    assert M.date_of("35 روز پیش", days=True) == (dt.date.today() - dt.timedelta(days=35)).isoformat()
+    assert M.date_of("۲ ساعت پیش", days=True) == dt.date.today().isoformat()
+    assert M.date_of("3 days ago", days=True) == (dt.date.today() - dt.timedelta(days=3)).isoformat()
+    assert M.date_of("35 روز پیش") == ""             # only the sources that post relative dates read it that way
+    assert M.date_of("yesterday") == ""
+
+
+def test_expiry_from_a_countdown_or_stated_flag():
+    base = {"id": 5, "title": "QA", "link": "https://jobvision.ir/jobs/5", "first_published_at": "2026-11-01"}
+    assert M.normalize("jobvision", dict(base, days_left=14))["live"] is True     # 14 days left
+    assert M.normalize("jobvision", dict(base, days_left=-2))["live"] is False    # past its expiry
+    assert M.normalize("jobvision", dict(base, days_left=0))["live"] is True      # closes today, not yet gone
+    assert M.normalize("jobvision", dict(base))["live"] is None                   # no statement at all
+    assert M.normalize("jobvision", dict(base, expired=True))["live"] is False
+    assert M.normalize("jobvision", dict(base, expired=False))["live"] is True
+
+
+def test_serve_stepes_to_a_free_port_when_the_one_asked_for_is_taken(tmp_path):
+    import socket, threading
+    from jobradar import report as RP
+    taken = socket.socket()
+    taken.bind(("127.0.0.1", 0))
+    taken.listen(1)
+    busy = taken.getsockname()[1]
+    srv = RP.serve(ws(tmp_path), busy)
+    try:
+        assert srv.server_address[1] != busy and srv.server_address[0] == "127.0.0.1"
+    finally:
+        srv.server_close()
+        taken.close()

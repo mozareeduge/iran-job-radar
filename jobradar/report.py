@@ -216,6 +216,19 @@ def make_handler(ws):
     return H
 
 
+def free_port(start=8765, tries=6):
+    """The requested port may be taken by another app on this machine; step to the next one that is really free."""
+    import socket
+    for p in range(start, start + tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", p))
+                return p
+            except OSError:
+                continue
+    return start
+
+
 def serve(ws, port=8765):
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ws))   # localhost only
+    srv = ThreadingHTTPServer(("127.0.0.1", free_port(port) if port else 0), make_handler(ws))   # localhost only
     return srv
