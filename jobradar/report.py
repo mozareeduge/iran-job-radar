@@ -64,14 +64,16 @@ code{direction:ltr;unicode-bidi:isolate;background:var(--chip);padding:0 .3em;bo
 .tip{color:var(--mut);font-size:.9em}"""
 
 
-def _manual(p, lang):
+def _manual(p, lang, auto=()):
     L = i18n.t(lang)
+    ms = links.manual_links(p, auto=auto)
     rows = ""
-    for m in links.manual_links(p):
-        name = m["fa"] if lang == "fa" else m["en"]
+    for m in ms:
+        name = (m["fa"] if lang == "fa" else m["en"]) + (L["auto_tag"] if m.get("auto") else "")
         a = "".join(f'<a dir="auto" href="{E(s["url"], quote=True)}" target="_blank" rel="noopener">{E(s["role"])}</a>' for s in m["searches"])
         rows += f"<tr><td>{E(name)}</td><td class='lnk'>{a}</td></tr>"
-    return f'<h2>{L["manual"]}</h2><p class="tip">{L["manual_why"]}</p><table>{rows}</table>'
+    why = L["manual_why_auto"] if any(m.get("auto") for m in ms) else L["manual_why"]
+    return f'<h2>{L["manual"]}</h2><p class="tip">{why}</p><table>{rows}</table>'
 
 
 def _companies(lang):
@@ -117,8 +119,9 @@ def render(ws, interactive=False, limit=100):
     for c in cov:
         bl = [i18n.reason(lang, x) for x in c["blocked"]]
         if c.get("disabled"):
-            bl = [L["disabled"]]
-        trs += (f'<tr><td>{E(c["source"])}</td><td>{i18n.num(lang, c["attempted"])}</td><td>{i18n.num(lang, c["succeeded"])}</td>'
+            bl = [L.get("not_connected", L["disabled"])]
+        via = f' <span class="tip">· {E(c["via"])}</span>' if c.get("via") else ""
+        trs += (f'<tr><td><bdi>{E(c["source"])}</bdi>{via}</td><td>{i18n.num(lang, c["attempted"])}</td><td>{i18n.num(lang, c["succeeded"])}</td>'
                 f'<td class="{"blocked" if c["blocked"] else ""}">{E("; ".join(bl) or "-")}</td><td>{i18n.num(lang, c["rows"])}</td>'
                 f'<td><bdi>{E(L["never"] if c["last_success"] == "never" else i18n.when(c["last_success"]))}</bdi></td></tr>')
     yn = L["yes"] if p["remote_ok"] else L["no"]
@@ -142,7 +145,7 @@ def render(ws, interactive=False, limit=100):
         body += f'<p class="tip">{i18n.num(lang, unmatched)} {L["unmatched"]}</p>'
     if hidden:
         body += f'<details><summary>{L["hidden"]} ({i18n.num(lang, len(hidden))})</summary>' + "".join(card(r, interactive, lang) for r in hidden) + "</details>"
-    body += _manual(p, lang) + _companies(lang)
+    body += _manual(p, lang, runner.mcp_sources(ws)) + _companies(lang)
     if not interactive:
         body += f'<p class="tip">{L["static"]}</p>'
     d = "rtl" if lang == "fa" else "ltr"

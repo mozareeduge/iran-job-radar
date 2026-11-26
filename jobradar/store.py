@@ -7,9 +7,15 @@ create table if not exists observations(key text primary key, source text, sourc
   jd text, first_seen text, last_seen text, run_id integer);
 create table if not exists runs(id integer primary key autoincrement, started text, finished text, status text, summary text);
 create table if not exists run_units(run_id integer, source text, unit text, status text, reason text, rows integer, ts text,
-  primary key(run_id, source, unit));
+  channel text, primary key(run_id, source, unit));
 create table if not exists user_state(key text primary key, state text, note text, updated text);
 """
+
+def migrate(c):
+    """Old workspaces keep their history: the channel column is additive."""
+    cols = [r[1] for r in c.execute("pragma table_info(run_units)")]
+    if cols and "channel" not in cols:
+        c.execute("alter table run_units add column channel text")
 
 def now(): return dt.datetime.now().isoformat(timespec="seconds")
 
@@ -17,7 +23,7 @@ def db_path(ws): return pathlib.Path(ws) / "jobradar.db"
 
 def conn(ws):
     pathlib.Path(ws).mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(db_path(ws)); c.row_factory = sqlite3.Row; c.executescript(SCHEMA); return c
+    c = sqlite3.connect(db_path(ws)); c.row_factory = sqlite3.Row; c.executescript(SCHEMA); migrate(c); c.commit(); return c
 
 def obs_key(r): return f'{r["source"]}:{r["source_id"]}'
 
@@ -45,3 +51,11 @@ def set_state(c, key, state=None, note=None):
 def states(c): return {r["key"]: dict(r) for r in c.execute("select * from user_state")}
 
 def all_obs(c): return [dict(r) for r in c.execute("select * from observations")]
+
+def unit(c, run_id, source, name, status, reason="", rows=0, channel=""):
+    """One (source, role) search: how it went, through which channel, how many rows it produced."""
+    c.execute("insert or replace into run_units(run_id,source,unit,status,reason,rows,ts,channel) values(?,?,?,?,?,?,?,?)",
+              (run_id, source, name, status, reason, rows, now(), channel or ""))
+
+def units_of(c, run_id, source):
+    return c.execute("select * from run_units where run_id=? and source=?", (run_id, source)).fetchall()

@@ -1,6 +1,7 @@
-"""python -m jobradar <start|doctor|init|prefs|run|rank|report|serve|links|export|mark|note|resume|linkedin|check-update>"""
+"""python -m jobradar <start|doctor|init|prefs|run|mcp|rank|report|serve|links|export|mark|note|resume|linkedin|check-update>"""
 import argparse, sys, json, pathlib, sqlite3
 from . import profile as P, store, collectors as C, runner, report as RP, rank as R, links as LK, resume as RS, updater as UP
+from . import mcpsources as M
 
 PROBES = {"quera": "https://quera.org/magnet/jobs", "irantalent": "https://www.irantalent.com/", "karboom": "https://karboom.io/jobs"}
 
@@ -44,7 +45,18 @@ def doctor(a):
                 out(f"[ok] {C.NAMES[s]} reachable (http {r.status_code})")
             except C.Blocked as e:
                 out(f"[warn] {C.NAMES[s]}: {e.reason}. The run will name it as blocked; the other sources still run.")
-        for s, why in C.DISABLED.items(): out(f"[off] {s}: {why}")
+        for s in M.SPECS:                                   # MCP channels: connected, answering, or not connected yet
+            ep = M.endpoint(s, None, ws)
+            if not ep:
+                out(f"[off] {s}: not connected (no MCP token) - python -m jobradar mcp {s} --token <TOKEN>")
+                continue
+            try:
+                tools = M.client(http, {"url": ep[0], "token": ep[1]}).tools()
+                plan = M.discover(tools, M.SPECS[s])
+                out(f"[ok] {C.NAMES[s]} via MCP ({len(tools)} tools; search = {plan['search']})")
+            except C.Blocked as e:
+                out(f"[warn] {C.NAMES[s]} via MCP: {e.reason}. The run will name it as blocked; the other routes still run.")
+                steps.append(f"Check the MCP token: python -m jobradar mcp {s} --token <TOKEN>   (or: mcp {s} --clear to disconnect)")
 
         # Check for software updates
         up = UP.check_update(ws, force=False, timeout=2.0)
@@ -308,13 +320,96 @@ def links_cmd(a):
     try: p = P.load(ws)
     except FileNotFoundError as e: out(str(e)); return 2
     fa = p.get("ui_lang") == "fa"
+    auto = runner.mcp_sources(ws)
     out("جست‌وجوهایی که خودتان در مرورگر باز می‌کنید:" if fa else "Searches to open in your own browser:")
-    for m in LK.manual_links(p):
-        out(f"  {m['fa'] if fa else m['en']}")
+    for m in LK.manual_links(p, auto=auto):
+        out(f"  {m['fa'] if fa else m['en']}" + (" *" if m["auto"] else ""))
         for s_ in m["searches"]: out(f"    {s_['role']}: {s_['url']}")
+    if auto:
+        out(("  * همین منبع هم با MCP خودکار خوانده می‌شود؛ این لینک‌ها مسیر پشتیبان شماست."
+             if fa else "  * also read automatically through MCP; these links are your manual backup."))
     out("\nصفحهٔ استخدام شرکت‌ها:" if fa else "\nCompany careers pages:")
     for c in LK.companies(): out(f"  {c['name_fa'] if fa else c['name']}: {c['url']}")
     return 0
+
+
+def mcp_cmd(a):
+    """Connect, inspect or test an MCP source endpoint. The token lives only in the workspace's mcp.json."""
+    ws = P.workspace_path(a.workspace)
+    fa = True
+    try: fa = P.load(ws).get("ui_lang") == "fa"
+    except Exception: pass
+    cfg = M.load(ws)
+    if a.token and not a.sources:
+        out("--token needs a source: python -m jobradar mcp <source> --token <TOKEN>"); return 2
+    if a.sources and a.clear:
+        if a.sources not in cfg:
+            out(f"{a.sources} was not connected"); return 0
+        cfg.pop(a.sources); M.save(ws, cfg)
+        out(f"disconnected {a.sources}" + ("؛ رادار حالا فقط از مسیرهای دیگرش استفاده می‌کند." if fa
+                                            else "; the radar falls back to its other routes."))
+        return 0
+    if a.sources and (a.token or a.url):
+        e = dict(cfg.get(a.sources) or {})
+        if a.token: e["token"] = a.token.strip()
+        if a.url: e["url"] = a.url.strip()
+        e.setdefault("url", M.DEFAULT_URL.format(source=a.sources))
+        cfg[a.sources] = e
+        f = M.save(ws, cfg)
+        out(f"connected {a.sources} -> {e['url']}")
+        out(f"token stored in {f} (keep this file private; git never tracks workspace/)")
+
+    srcs = [a.sources] if a.sources else list(M.SPECS)
+    if a.offline:
+        for s in srcs:
+            ep = M.endpoint(s, cfg)
+            backup = "site scanner" if s in C.UNITS else "no other source"
+            out(f"[{'set  ' if ep else ' --   '}] {s}: " + (f"{ep[0]}  (backup: {backup})" if ep
+                                                            else "NOT CONNECTED (no MCP token)"))
+            if not ep:
+                out(f"          connect: python -m jobradar mcp {s} --token <TOKEN>")
+        out(("قدم بعد: با --test یک جست‌وجوی واقعی بزنید" if fa else "Then: run once with --test to search for real."))
+        return 0
+
+    http = C.Http(delay=0.4, timeout=25)
+    rc = 0
+    for s in srcs:
+        ep = M.endpoint(s, cfg)
+        if not ep:
+            out(f"[ --  ] {s}: NOT CONNECTED - python -m jobradar mcp {s} --token <TOKEN>")
+            rc = max(rc, 1)
+            continue
+        backup = "site scanner" if s in C.UNITS else "no other source"
+        out(f"[ ..  ] {s}: {ep[0]}  (first: MCP, backup: {backup})")
+        conf = {"url": ep[0], "token": ep[1]}
+        try:
+            tools = M.client(http, conf).tools()
+            plan = M.discover(tools, M.SPECS[s])
+            out(f"[ ok  ] {len(tools)} tools · search = {plan['search']} · details = {plan['detail'] or '-'}")
+            if a.tools:
+                for t in tools:
+                    d = " ".join(str(t.get("description") or "").split())[:110]
+                    out(f"          {t.get('name')}: {d}")
+            if a.test:
+                kw = (a.keyword or "").strip()
+                if not kw:
+                    try: kw = (P.load(ws).get("target_roles") or [""])[0]
+                    except Exception: kw = ""
+                kw = kw or "developer"
+                rows = M.search(http, conf, s, kw, pages=a.pages, details=2)
+                out(f"          search '{kw}': {len(rows)} jobs")
+                for r in rows[:8]:
+                    out(f"          - {r['title']} | {r['company'] or '-'} | {r['location'] or '-'} | {r['salary'] or '-'}")
+        except C.Blocked as e:
+            out(f"[FAIL ] {s}: {e.reason}")
+            out(("          توکن یا آدرس را درست کنید؛ رادار بدون این منبع هم کار می‌کند." if fa
+                 else "          Fix the token/URL; the radar still runs without this source."))
+            rc = max(rc, 4)
+    if rc:
+        out("Next: fix the token and run this command again" if not fa else "قدم بعد: توکن را درست کنید و همین فرمان را دوباره بزنید")
+    else:
+        out("Next: python -m jobradar run" if not fa else "قدم بعد: python -m jobradar run")
+    return rc
 
 
 def run(a):
@@ -323,25 +418,40 @@ def run(a):
     except FileNotFoundError as e: out(str(e)); return 2
     pr = P.problems(p)
     if pr: [out(x) for x in pr]; return 2
-    res = runner.run(ws, p, C.Http(delay=a.delay), sources=a.sources, resume=a.resume, stop_after_units=a.stop_after_units, pages=a.pages, details=a.details, log=out)
+    src = [s.strip() for x in (a.sources or []) for s in str(x).split(",") if s.strip()] or None
+    try:
+        res = runner.run(ws, p, C.Http(delay=a.delay), sources=src, resume=a.resume, stop_after_units=a.stop_after_units, pages=a.pages, details=a.details, log=out)
+    except ValueError as e:                     # an unknown or not-yet-connected source: say what fixes it
+        out(str(e)); return 2
     out(f"\nRUN {res['run_id']}: {res['message']}")
+    via = [f"{v['name']} via {v['via'] or 'nothing'} ({v['rows']})" for v in res.get("sources", {}).values() if v.get("status") == "ok"]
+    if via:
+        out("  " + " · ".join(via))
     if res["outcome"] in ("succeeded", "partial"):
         out(("قدم بعد" if p.get("ui_lang") == "fa" else "Next step") + ": python -m jobradar report")
     return {"succeeded": 0, "partial": 3, "blocked": 4, "cancelled": 5}[res["outcome"]]
 
 
 START = {
-    "fa": ["رادار شغلی: چند سؤال کوتاه می‌پرسیم، بعد سایت‌های کاریابی را می‌گردیم و یک گزارش فارسی می‌سازیم.",
+    "fa": ["رادار شغلی: چند سؤال کوتاه می‌پرسیم، بعد منابع متصل‌شده را می‌گردیم و یک گزارش فارسی می‌سازیم.",
            "اطلاعات شما فقط روی همین کامپیوتر می‌ماند و هیچ درخواستی خودکار فرستاده نمی‌شود.",
-           "۱/۳ پروفایل", "۲/۳ جست‌وجو در کوئرا، ایران‌تلنت و کاربوم (چند دقیقه طول می‌کشد؛ هر وقت خواستید Ctrl+C بزنید، دفعهٔ بعد از همان‌جا ادامه می‌دهد)",
+           "۱/۳ پروفایل", "۲/۳ جست‌وجو در {src} (چند دقیقه طول می‌کشد؛ هر وقت خواستید Ctrl+C بزنید، دفعهٔ بعد از همان‌جا ادامه می‌دهد)",
            "۳/۳ گزارش", "پروفایل قبلی پیدا شد؛ همان را به کار می‌بریم. برای تغییر: python -m jobradar prefs",
            "بعداً: «python -m jobradar start» دوباره جست‌وجو می‌کند. برای نشان‌کردن و یادداشت: python -m jobradar serve"],
-    "en": ["Job Radar: a few short questions, then we search the job sites and build a report.",
+    "en": ["Job Radar: a few short questions, then we search the connected sources and build a report.",
            "Your data stays on this computer and nothing is applied for automatically.",
-           "1/3 Profile", "2/3 Searching Quera, IranTalent and Karboom (takes a few minutes; Ctrl+C any time, the next run resumes)",
+           "1/3 Profile", "2/3 Searching {src} (takes a few minutes; Ctrl+C any time, the next run resumes)",
            "3/3 Report", "Found your existing profile; using it. To change it: python -m jobradar prefs",
            "Later: \"python -m jobradar start\" searches again. To save jobs and add notes: python -m jobradar serve"],
 }
+
+
+def source_names(ws):
+    """The sources a run would touch, for a headline that never lies about what will be searched."""
+    try:
+        return ", ".join(C.NAMES[s] for s in runner.routes(ws))
+    except Exception:
+        return ", ".join(C.NAMES[s] for s in C.ORDER if s in C.UNITS)
 
 
 def start(a):
@@ -361,7 +471,7 @@ def start(a):
     p = P.load(ws)
     pr = P.problems(p)
     if pr: [out(x) for x in pr]; return 2
-    out(""); out(m[3])
+    out(""); out(m[3].format(src=source_names(ws) or "-"))
     res = runner.run(ws, p, C.Http(delay=a.delay), resume=True, log=out)
     out(f"   {res['message']}")
     out(""); out(m[4])
@@ -438,8 +548,20 @@ def main(argv=None):
     s.set_defaults(f=check_update_cmd)
     s = sp.add_parser("start", help="guided: ask, search, report, open (start here)"); s.add_argument("--lang", choices=["fa", "en"])
     s.add_argument("--delay", type=float, default=1.0); s.add_argument("--no-open", action="store_true"); s.set_defaults(f=start)
-    sp.add_parser("links", help="search links for JobVision, Jobinja, LinkedIn and company careers pages").set_defaults(f=links_cmd)
-    s = sp.add_parser("run"); s.add_argument("--resume", action="store_true"); s.add_argument("--sources", nargs="*", help="quera irantalent karboom")
+    sp.add_parser("links", help="search links to open yourself (LinkedIn, e-estekhdam, and the sources connected through MCP)").set_defaults(f=links_cmd)
+    s = sp.add_parser("mcp", help="connect, inspect or test an MCP source endpoint (jobinja jobvision irantalent quera ponisha)")
+    s.add_argument("sources", nargs="?", choices=list(M.SPECS), help="one source (default: all of them)")
+    s.add_argument("--token", help="Bearer token for this MCP endpoint (saved in the workspace's mcp.json)")
+    s.add_argument("--url", help="MCP server URL (default: https://mcp.cafebazaar.ir/mcp/<source>)")
+    s.add_argument("--clear", action="store_true", help="disconnect this source again")
+    s.add_argument("--tools", action="store_true", help="list the tools the endpoint publishes")
+    s.add_argument("--test", action="store_true", help="run one live search through MCP and print the rows")
+    s.add_argument("--keyword", help="search phrase for --test (default: your first profile role)")
+    s.add_argument("--pages", type=int, default=1, help="pages per --test search")
+    s.add_argument("--offline", action="store_true", help="show the configuration only, no network")
+    s.set_defaults(f=mcp_cmd)
+    s = sp.add_parser("run"); s.add_argument("--resume", action="store_true")
+    s.add_argument("--sources", nargs="*", help="run only these: jobinja jobvision irantalent quera ponisha karboom")
     s.add_argument("--pages", type=int, default=1); s.add_argument("--details", type=int, default=8, help="detail pages fetched per search"); s.add_argument("--delay", type=float, default=1.0)
     s.add_argument("--stop-after-units", type=int, default=None, help="stop (as if cancelled) after N searches"); s.set_defaults(f=run)
     s = sp.add_parser("rank"); s.add_argument("--top", type=int, default=15); s.set_defaults(f=rank_cmd)

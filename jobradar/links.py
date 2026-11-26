@@ -1,6 +1,7 @@
 """Search links the person opens in their own browser, and the company careers list.
-The radar never fetches these: their terms restrict automated collection (JobVision, Jobinja, LinkedIn)
-or they are not machine-readable yet. Opening a normal search page yourself is ordinary use."""
+The radar does not fetch these directly: LinkedIn needs a login and its terms forbid scraping, and e-estekhdam is
+not machine readable. JobVision and Jobinja are read through MCP when a token is connected (mcpsources.py); these
+links stay as the manual route. Opening a normal search page yourself is ordinary use."""
 import json, pathlib, urllib.parse as U
 
 Q = U.quote
@@ -14,9 +15,12 @@ MANUAL = [
 ]
 
 
-def manual_links(profile, limit_roles=4):
+def manual_links(profile, limit_roles=4, auto=()):
+    """The links a person opens in their own browser. `auto` names the ones that are also read through MCP,
+    so the report can say which is the main route instead of calling them all 'not automated'."""
     roles = [r.strip() for r in profile.get("target_roles", []) if r.strip()][:limit_roles]
-    return [{"id": i, "fa": fa, "en": en, "searches": [{"role": r, "url": f(r)} for r in roles]} for i, fa, en, f in MANUAL]
+    return [{"id": i, "fa": fa, "en": en, "auto": i in set(auto),
+             "searches": [{"role": r, "url": f(r)} for r in roles]} for i, fa, en, f in MANUAL]
 
 
 def companies():

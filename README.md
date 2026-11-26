@@ -9,7 +9,7 @@
 
 رادار شغلی ایران یک ابزار سبک، مستقل و متن‌باز است که سایت‌های استخدامی کشور را بر اساس اولویت‌ها، عنوان‌ها و مهارت‌های شما جست‌وجو می‌کند. آگهی‌ها را شفاف رتبه‌بندی می‌کند، در کنار هر امتیاز دلیل دقیق آن را می‌نویسد و نتیجه را در یک گزارش فارسی و راست‌به‌چپ نمایش می‌دهد. 
 
-همه‌چیز ۱۰۰٪ روی رایانهٔ شخصی شما اجرا و ذخیره می‌شود؛ بدون ارسال داده به سرور خارجی، بدون نیاز به ثبت‌نام و بدون ارسال خودکار درخواست همکاری.
+همه‌چیز ۱۰۰٪ روی رایانهٔ شخصی شما اجرا و ذخیره می‌شود؛ بدون ثبت‌نام در سایت‌ها و بدون ارسال خودکار درخواست همکاری. تنها داده‌ای که از رایانهٔ شما بیرون می‌رود عبارت جست‌وجوی عنوان شغلی است، آن هم فقط وقتی منبعی را از راه MCP وصل کرده باشید.
 
 ### شروع، در سه قدم
 
@@ -33,18 +33,29 @@
 
 | منبع | نحوهٔ عملکرد | وضعیت و محدودیت‌ها |
 |---|---|---|
-| [ایران‌تلنت (IranTalent)](https://www.irantalent.com) | خودکار | بررسی دو صفحهٔ اول نتایج برای هر عنوان |
+| [جابینجا (Jobinja)](https://jobinja.ir) | از راه MCP | وقتی توکن MCP را بدهید خوانده می‌شود؛ لینک جست‌وجو در گزارش به‌عنوان مسیر دستی می‌ماند |
+| [جاب‌ویژن (JobVision)](https://jobvision.ir) | از راه MCP | همان‌طور؛ راه‌انداز خزنده برای این سایت وجود ندارد و این یعنی کاری با قوانین آن نمی‌شود |
+| [ایران‌تلنت (IranTalent)](https://www.irantalent.com) | اول MCP، بعد خزندهٔ داخلی رادار | اگر MCP جواب نداد، خزندهٔ قدیمی رادار خودش ادامه می‌دهد (بدون MCP هم کار می‌کند) |
+| [کوئرا مگنت (Quera)](https://quera.org/magnet/jobs) | اول MCP، بعد خزندهٔ داخلی رادار | همانند بالا؛ تمرکز روی آگهی‌های فنی و نرم‌افزاری |
+| [پونیشا (Ponisha)](https://ponisha.ir) | از راه MCP | پروژه‌های فریلنسری؛ فقط آگهی‌های باز |
 | [کاربوم (Karboom)](https://karboom.io) | خودکار | صفحهٔ اول نتایج و بررسی دقیق تا ۸ آگهی برای هر عنوان |
-| [کوئرا مگنت (Quera)](https://quera.org/magnet/jobs) | خودکار | تمرکز روی آگهی‌های فنی و نرم‌افزاری |
-| [جاب‌ویژن (JobVision)](https://jobvision.ir) | لینک مستقیم جست‌وجو در گزارش | به‌دلیل شرایط سایت و جلوگیری از انسداد، با یک کلیک در مرورگر خودتان باز می‌شود |
-| [جابینجا (Jobinja)](https://jobinja.ir) | لینک مستقیم جست‌وجو در گزارش | همان دلیل |
 | [لینکدین (LinkedIn)](https://www.linkedin.com/jobs) | لینک مستقیم جست‌وجو در گزارش | نیاز به ورود به حساب کاربری دارد و برداشت خودکار مجاز نیست |
 | [ای‌استخدام (e-estekhdam)](https://www.e-estekhdam.com) | لینک مستقیم جست‌وجو در گزارش | باز شدن مستقیم با فیلترهای شما |
 | صفحهٔ استخدام ۱۵ شرکت معتبر | پیوند مستقیم به بخش Careers | دیجی‌کالا، کافه‌بازار، دیوار، تپسی، اسنپ‌فود، باسلام، خودرو۴۵، یکتانت، دیجی‌پی، داتین، سپ، ابر آروان، زرین‌پال، وندار، نماوا |
 
+**وصل کردن منبع از راه MCP (دو فرمان):**
+
+```bash
+python -m jobradar mcp jobvision --token <توکن خودتان>   # جاب‌ویژن؛ همین‌طور: jobinja, irantalent, quera, ponisha
+python -m jobradar mcp jobvision --test                   # یک جست‌وجوی واقعی برای ببینید که سالم است
+```
+
+توکن‌ها را از صفحهٔ خود همان MCP برمی‌دارید (مثلاً `https://mcp.cafebazaar.ir/servers/jobvision`) و فقط در `workspace/mcp.json` ذخیره می‌شوند؛ از داده‌های شما به این سرور فقط عبارت جست‌وجوی عنوان شغلی فرستاده می‌شود. برای دیدن وضعیت همهٔ منابع: `python -m jobradar mcp --offline` و برای قطع اتصال: `python -m jobradar mcp jobvision --clear`.
+
 **اصول فنی:**
+- هر منبع دو راه دارد و راه بهتر اول است: MCP که وصلش کرده‌اید، بعد خزندهٔ داخلی رادار. اگر MCP جواب نداد (توکن خراب، سرور قطع)، جست‌وجو بلافاصله از راه دوم ادامه می‌یابد و دلیل خطا در جدول گزارش می‌ماند. می‌توانید ترتیب را در `mcp.json` با `"prefer": "direct"` عوض کنید.
 - رادار بین درخواست‌ها وقفهٔ ایمن قرار می‌دهد و هرگز سایت‌ها را با ترافیک ناگهانی تحت فشار نمی‌گذارد.
-- هرگز وارد حساب‌های کاربری شخصی نمی‌شود و موانع قانونی و لاگین سایت‌ها را دور نمی‌زند.
+- هرگز وارد حساب‌های کاربری شخصی نمی‌شود و موانع قانونی و لاگین سایت‌ها را دور نمی‌زند. خواندن از راه MCP همان تعداد درخواست را بر عهدهٔ سرور MCP می‌گذارد، نه چیز بیشتر.
 - اگر دسترسی به منبعی با خطا مواجه شود، در جدول گزارش شفاف با ذکر دلیل ثبت می‌شود تا نتیجهٔ «بدون آگهی» با «خطای دسترسی» اشتباه نشود.
 
 ---
@@ -62,6 +73,9 @@
 | تغییر سریع تنظیمات | `python -m jobradar prefs --add-role "تحلیلگر داده" --remote-only yes --exclude فروش` |
 | تغییر زبان گزارش (فارسی / انگلیسی) | `python -m jobradar prefs --lang fa` یا `--lang en` |
 | دریافت لینک‌های دستی برای مرورگر | `python -m jobradar links` |
+| وصل کردن منبع با MCP | `python -m jobradar mcp jobvision --token <TOKEN>` |
+| آزمایش یک جست‌وجوی واقعی از راه MCP | `python -m jobradar mcp jobvision --test` |
+| دیدن وضعیت همهٔ منابع MCP (بدون اینترنت) | `python -m jobradar mcp --offline` |
 | خروجی اکسل و داده‌ها | `python -m jobradar export > jobs.csv` |
 | بررسی سلامت سیستم و منابع | `python -m jobradar doctor` |
 
@@ -76,7 +90,7 @@
 
 Iran Job Radar is a lightweight, local-first open-source tool that searches major Iranian job boards and companies according to your target roles and skills. It transparently ranks job listings, explains every point gained or lost, and renders an offline Persian (RTL) or English report.
 
-Everything stays strictly on your machine — no third-party cloud uploads, no logins required, and no automatic applications.
+Everything stays strictly on your machine — no site logins and no automatic applications. The only thing that ever leaves it is your job-title search phrase, and only for a source you connected through its own MCP endpoint.
 
 ### Quickstart
 
@@ -100,14 +114,24 @@ It searches the sources, ranks the results with plain-language explanations, and
 
 | Source | Mode | Notes |
 |---|---|---|
-| [IranTalent](https://www.irantalent.com) | Automated | First 2 result pages per role |
+| [Jobinja](https://jobinja.ir) | Through its MCP server | Read once you connect a token; the pre-filtered search link stays as your manual route |
+| [JobVision](https://jobvision.ir) | Through its MCP server | Same: there is no crawler for it here, so the radar only ever touches the MCP endpoint you configured |
+| [IranTalent](https://www.irantalent.com) | MCP first, own crawler as backup | First 2 result pages per role through MCP; if MCP fails the built-in crawler takes over (and still works with no MCP at all) |
+| [Quera Magnet](https://quera.org/magnet/jobs) | MCP first, own crawler as backup | Primarily software engineering & technical roles |
+| [Ponisha](https://ponisha.ir) | Through its MCP server | Freelance projects; open ones |
 | [Karboom](https://karboom.io) | Automated | First page and full details for top 8 ads per role |
-| [Quera Magnet](https://quera.org/magnet/jobs) | Automated | Primarily software engineering & technical roles |
-| [JobVision](https://jobvision.ir) | Direct search link | Terms restrict scraping; opens pre-filtered in your browser |
-| [Jobinja](https://jobinja.ir) | Direct search link | Same reason |
 | [LinkedIn](https://www.linkedin.com/jobs) | Direct search link | Login wall & automated scraping forbidden |
 | [e-estekhdam](https://www.e-estekhdam.com) | Direct search link | Direct pre-filtered link |
 | 15 Iranian Tech Careers Pages | Direct links in report | Digikala, Cafe Bazaar, Divar, Tapsi, Snappfood, Basalam, Khodro45, Yektanet, Digipay, Dotin, SEP, ArvanCloud, ZarinPal, Vandar, Namava |
+
+**Connect a source through its MCP (two commands):**
+
+```bash
+python -m jobradar mcp jobvision --token <your token>    # JobVision; also: jobinja, irantalent, quera, ponisha
+python -m jobradar mcp jobvision --test                  # one real search, so you can see it works
+```
+
+Take the token from that MCP's own page (e.g. `https://mcp.cafebazaar.ir/servers/jobvision`); it is stored only in `workspace/mcp.json` and never tracked by git. The only thing sent to that endpoint is your job-title search phrase. `python -m jobradar mcp --offline` shows every source's state, `python -m jobradar mcp <source> --tools` lists what an endpoint publishes, and `python -m jobradar mcp <source> --clear` disconnects it.
 
 ---
 
@@ -124,6 +148,9 @@ It searches the sources, ranks the results with plain-language explanations, and
 | Change preferences without editing files | `python -m jobradar prefs --add-role "data analyst" --remote-only yes --exclude sales` |
 | Change interface language | `python -m jobradar prefs --lang en` or `--lang fa` |
 | Export to CSV / JSON | `python -m jobradar export > jobs.csv` |
+| Connect a source through MCP | `python -m jobradar mcp jobvision --token <TOKEN>` |
+| Test one MCP source live | `python -m jobradar mcp jobvision --test` |
+| Status of every MCP source (offline) | `python -m jobradar mcp --offline` |
 | Check system and site reachability | `python -m jobradar doctor` |
 
 ---
@@ -163,15 +190,21 @@ Commands run completely headless and scriptable:
 ```bash
 python -m jobradar init --lang fa --role "توسعه‌دهنده پایتون" --role "backend developer" --seniority senior --location Tehran
 python -m jobradar resume "Python, FastAPI, Docker, PostgreSQL, Redis, Kafka"
-python -m jobradar run --sources irantalent,karboom
+python -m jobradar run --sources irantalent karboom
 python -m jobradar report
 ```
+
+Every source is read through its best connected channel: the MCP you connected first, the built-in crawler as the
+backup. `--sources` may be comma separated too (`--sources irantalent,karboom`).
 
 Exit codes:
 - `0`: Succeeded
 - `3`: Partial (some sources temporarily blocked or unreachable; others succeeded)
 - `4`: Blocked
 - `5`: Cancelled
+
+`mcp` and `doctor` add their own: `1` = a source is not connected yet (no token), `4` = the endpoint refused or did not
+answer. Neither stops the radar: a source that will not connect is simply reported as "not connected" in every run.
 
 Run tests: `pytest -q`
 

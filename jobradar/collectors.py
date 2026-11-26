@@ -1,11 +1,11 @@
 """Source adapters for Quera Magnet, IranTalent and Karboom: the public search pages and endpoints a browser uses.
 Every failure becomes a named Blocked reason, so a run never fails silently.
-JobVision and Jobinja are not read automatically (their terms restrict it); `jobradar links` gives search links instead."""
+JobVision, Jobinja and Ponisha have no adapter here: they are read through their MCP channels (see mcpsources.py)
+and `jobradar links` keeps their pre-filtered search links as the manual route."""
 import re, json, html, time, datetime as dt
 from bs4 import BeautifulSoup
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"}
-DISABLED = {"jobvision": "not read automatically: site terms restrict automated collection; use `jobradar links`", "jobinja": "not read automatically: site terms restrict automated collection; use `jobradar links`"}
 NEXT = re.compile(r'__NEXT_DATA__[^>]*>(.*?)</script>', re.S)
 LOGIN = re.compile(r'(type=["\']password["\']|name=["\']password["\']|<form[^>]+action=["\'][^"\']*login)', re.I)   # a real login form, not a nav link
 MODES = [("remote", r"(دورکاری|دور\s*کاری|fully\s*remote|remote[- ]first|remote\s*(work|position|role|job)|work\s*from\s*home)"),
@@ -207,4 +207,7 @@ def karboom_unit(http, kw, pages=1, details=8, known=()):
 
 
 UNITS = {"quera": quera_unit, "irantalent": irantalent_unit, "karboom": karboom_unit}
-NAMES = {"quera": "Quera Magnet", "irantalent": "IranTalent", "karboom": "Karboom"}
+# every source the radar knows, in run order; each one runs through its best connected channel (mcpsources first)
+ORDER = ["jobinja", "jobvision", "irantalent", "quera", "ponisha", "karboom"]
+NAMES = {"jobinja": "Jobinja", "jobvision": "JobVision", "irantalent": "IranTalent", "quera": "Quera Magnet",
+         "ponisha": "Ponisha", "karboom": "Karboom"}
