@@ -78,6 +78,8 @@ python -m jobradar mcp jobvision --test                   # یک جست‌وجو
 | دیدن وضعیت همهٔ منابع MCP (بدون اینترنت) | `python -m jobradar mcp --offline` |
 | خروجی اکسل و داده‌ها | `python -m jobradar export > jobs.csv` |
 | بررسی سلامت سیستم و منابع | `python -m jobradar doctor` |
+| آگهی‌های تازه از آخرین جست‌وجو | `python -m jobradar new` (با `--min-score 30`، `--limit 10`، `--json`) |
+| خروجی ماشینی برای اسکریپت و ایجنت | `python -m jobradar run --json` و `python -m jobradar rank --json` |
 
 </div>
 
@@ -152,6 +154,8 @@ Take the token from that MCP's own page (e.g. `https://mcp.cafebazaar.ir/servers
 | Test one MCP source live | `python -m jobradar mcp jobvision --test` |
 | Status of every MCP source (offline) | `python -m jobradar mcp --offline` |
 | Check system and site reachability | `python -m jobradar doctor` |
+| Jobs that are new since the last run | `python -m jobradar new` (`--min-score 30`, `--limit 10`, `--json`) |
+| Machine-readable output for scripts and agents | `python -m jobradar run --json`, `python -m jobradar rank --json` |
 
 ---
 
@@ -178,6 +182,9 @@ Every listing begins at 0 points and gains or loses points with explicit reasons
 | Posted within the last 7 days | +5 |
 | Older than 90 days | −5 |
 | Job is expired / closed | −30 |
+| Not found by your recent searches of its site for 21+ days (may be closed) | −15 |
+
+Before matching, Persian text is normalized (Arabic ي/ك, half-space, Persian digits), so «نرم‌افزار» and «نرم افزار» are the same word. Cities match in Persian or English (Tehran = تهران). Ambiguous skill words such as "go", "rest" or "spring" count only in a technical context.
 
 Duplicate listings across different portals are merged into a single card linking to all sources. Listings containing your excluded words are cleanly separated into a hidden section with reasons shown. Full details in [`jobradar/rank.py`](jobradar/rank.py).
 
@@ -192,6 +199,7 @@ python -m jobradar init --lang fa --role "توسعه‌دهنده پایتون" 
 python -m jobradar resume "Python, FastAPI, Docker, PostgreSQL, Redis, Kafka"
 python -m jobradar run --sources irantalent karboom
 python -m jobradar report
+python -m jobradar new --json        # only jobs first seen in the latest run
 ```
 
 Every source is read through its best connected channel: the MCP you connected first, the built-in crawler as the
@@ -212,7 +220,7 @@ Run tests: `pytest -q`
 
 ### Privacy & Security
 
-Your profile, resume text, notes, and scraped results live exclusively in `workspace/` on your computer. Nothing is transmitted externally. See [SECURITY.md](SECURITY.md).
+Your profile, resume text, notes, and scraped results live exclusively in `workspace/` on your computer. The HTML report makes no network requests (no web fonts or CDNs). The local panel (`serve`) only answers requests from your own browser on 127.0.0.1 and refuses cross-site requests. MCP tokens are stored in `workspace/mcp.json` with owner-only permissions. Set `JOBRADAR_NO_UPDATE_CHECK=1` to skip the GitHub update check. See [SECURITY.md](SECURITY.md).
 
 ### Licence
 

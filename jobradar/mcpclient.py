@@ -2,11 +2,14 @@
 Only standard library + the project's polite Http wrapper. Every failure is raised as collectors.Blocked with a plain
 language reason, so an MCP source reports itself in the coverage table exactly like a scraped source does."""
 import json
+from . import __version__
 from .collectors import Blocked
 
 PROTOCOL = "2025-06-18"
-CLIENT_INFO = {"name": "iran-job-radar", "version": "0.1.0"}
+CLIENT_INFO = {"name": "iran-job-radar", "version": __version__}
 MAX_SSE_BYTES = 4_000_000
+DEFAULT_TIMEOUT = 25          # seconds; used only when the http object has no timeout of its own
+MAX_REASON = 200
 BAD_STATUS = {401: "mcp 401 (token missing or wrong)", 403: "mcp 403 (access refused)",
               404: "mcp 404 (endpoint not found)", 429: "mcp 429 (rate limited)"}
 
@@ -16,10 +19,52 @@ def header(r, name):
     for k in (name, name.lower(), name.upper()):
         if k in h:
             return h.get(k)
-    try:
-        return h.get(name.lower())
+    try:                                              # a plain dict (tests, odd transports): match case-insensitively
+        want = name.lower()
+        return next((v for k, v in h.items() if str(k).lower() == want), None)
     except Exception:
         return None
+
+
+def mask(token):
+    """A token as it may appear on screen or in a log: first 4 and last 2 characters only."""
+    t = str(token or "").strip()
+    if not t:
+        return ""
+    if len(t) <= 8:
+        return "***"
+    return f"{t[:4]}…{t[-2:]}"
+
+
+def scrub(text, token):
+    """Remove a token (and its Bearer form) from text that may be shown to the user, and cap its length."""
+    s = str(text or "")
+    t = str(token or "").strip()
+    if t and len(t) >= 4:
+        s = s.replace(t, mask(t))
+    s = " ".join(s.split())
+    return s[:MAX_REASON]
+
+
+def _body(r):
+    """The response body as text, refusing an oversized one before it is decoded where the response allows it.
+    MCP bodies are UTF-8 JSON (or SSE carrying it); decode as UTF-8 ourselves, since `requests` falls back to
+    ISO-8859-1 for a text/event-stream without a charset and would garble Persian text."""
+    length = header(r, "content-length")
+    try:
+        if length is not None and int(length) > MAX_SSE_BYTES:
+            raise Blocked("mcp response too large")
+    except (TypeError, ValueError):
+        pass
+    raw = getattr(r, "content", None)
+    if isinstance(raw, (bytes, bytearray)):
+        if len(raw) > MAX_SSE_BYTES:
+            raise Blocked("mcp response too large")
+        return bytes(raw).decode("utf-8", errors="replace")
+    text = getattr(r, "text", "") or ""
+    if len(text) > MAX_SSE_BYTES:
+        raise Blocked("mcp response too large")
+    return text
 
 
 def _sse_messages(text):
@@ -48,11 +93,9 @@ def parse_response(r):
         return None                                   # 202 Accepted: notified, nothing to read
     if status >= 400:
         raise Blocked(f"mcp http {status} (source unavailable)")
-    text = getattr(r, "text", "") or ""
+    text = _body(r)
     if not text.strip():
         return None                                   # accepted with no body
-    if len(text) > MAX_SSE_BYTES:
-        raise Blocked("mcp response too large")
     ctype = (header(r, "content-type") or "").lower()
     if "text/event-stream" in ctype or text.lstrip().startswith(("event:", "retry:", "id:", "data:")):
         msgs = _sse_messages(text)
@@ -86,8 +129,11 @@ class Client:
         return h
 
     def _transport(self, payload):
+        kw = {"json": payload, "headers": self._headers()}
+        if not getattr(self.http, "timeout", None):  # collectors.Http adds its own timeout; anything else gets one
+            kw["timeout"] = DEFAULT_TIMEOUT
         try:
-            return self.http.post(self.url, json=payload, headers=self._headers())
+            return self.http.post(self.url, **kw)
         except Blocked:
             raise
         except Exception as e:
@@ -104,8 +150,8 @@ class Client:
         if msg is None:
             raise Blocked("MCP sent no answer")
         if isinstance(msg, dict) and msg.get("error"):
-            err = msg["error"] or {}
-            txt = str(err.get("message") or err)[:200]
+            err = msg["error"] if isinstance(msg["error"], dict) else {"message": msg["error"]}
+            txt = scrub(err.get("message") or err, self.token) or "unknown error"
             if "session" in txt.lower() or err.get("code") == -32002:   # expired session id
                 self.session = None
                 self._connected = False
@@ -158,9 +204,11 @@ class Client:
     def call(self, name, arguments):
         """Call one tool. Returns the parsed payload (dict/str), or raises Blocked."""
         res = self.request("tools/call", {"name": name, "arguments": arguments}, what=name)
+        if not isinstance(res, dict):
+            raise Blocked("unexpected MCP response (no result)")
         if res.get("isError"):
-            txt = _content_text(res).strip() or "tool reported an error"
-            raise Blocked(f"MCP {name} failed: {txt[:200]}")
+            txt = scrub(_content_text(res), self.token) or "tool reported an error"
+            raise Blocked(f"MCP {name} failed: {txt}")
         if isinstance(res.get("structuredContent"), dict) and res["structuredContent"]:
             return res["structuredContent"]
         payload = _content(res)
