@@ -4,7 +4,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import pytest
 import requests
 from jobradar import profile as P, store, runner, collectors as C
-from test_r1 import Resp, FakeHttp, quera_page, ws_with_profile, ok_handler
+from test_r1 import Resp, FakeHttp, ws_with_profile, ok_handler
 
 quiet = dict(log=lambda *a: None)
 

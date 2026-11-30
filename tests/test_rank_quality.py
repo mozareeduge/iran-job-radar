@@ -303,3 +303,15 @@ def test_every_reason_is_bilingual():
     for r in rows:
         pts, why, _, why_fa, _ = R.rank_one(p, r)
         assert len(why) == len(why_fa) and all(why_fa)
+
+
+def test_stale_ad_is_penalized_with_reason_but_closed_wins():
+    from jobradar import rank as R, profile as P
+    p = P.make(roles=["qa engineer"])
+    base = dict(source="X", source_id="1", key="X:1", url="", title="QA Engineer", company="", location="", work_mode="unknown",
+                employment="", seniority="", salary="", posted_at="", expires_at="", live=None, jd="")
+    fresh = R.rank_one(p, base)[0]
+    stale = R.rank_one(p, dict(base, stale=1))
+    assert stale[0] == fresh - 15 and any("may be closed" in w for w in stale[1])
+    closed = R.rank_one(p, dict(base, stale=1, live=0))
+    assert closed[0] == fresh - 30 and not any("may be closed" in w for w in closed[1])

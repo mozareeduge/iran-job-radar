@@ -37,9 +37,3 @@ target-version = "py39"
 # Conservative on purpose: syntax errors, undefined names, broken comparisons, unused imports.
 select = ["E9", "F63", "F7", "F82", "F401"]
 
-[tool.ruff.lint.per-file-ignores]
-# Unused imports in files owned by other workstreams; remove the entry once the import is cleaned up.
-"jobradar/cli.py" = ["F401"]
-"jobradar/store.py" = ["F401"]
-"tests/test_i18n_prefs.py" = ["F401"]
-"tests/test_r1.py" = ["F401"]

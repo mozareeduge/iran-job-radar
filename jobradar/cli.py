@@ -1,6 +1,6 @@
 """python -m jobradar <start|doctor|init|prefs|run|new|mcp|rank|report|serve|links|export|mark|note|resume|linkedin|check-update>"""
 import argparse, sys, json, pathlib, sqlite3, contextlib, re
-from . import profile as P, store, collectors as C, runner, report as RP, rank as R, links as LK, resume as RS, updater as UP
+from . import profile as P, store, collectors as C, runner, report as RP, links as LK, resume as RS, updater as UP
 from . import mcpsources as M, i18n
 
 PROBES = {"quera": "https://quera.org/magnet/jobs", "irantalent": "https://www.irantalent.com/", "karboom": "https://karboom.io/jobs"}
@@ -534,12 +534,11 @@ def run(a):
 
 
 def _new_keys(c):
-    """(started, keys first seen since the latest finished run started), or (None, set()) before any finished run.
-    Kept small on purpose: store.py may grow a helper for this; swap it in here."""
-    r = c.execute("select started from runs where status in ('succeeded','partial','blocked') order by id desc limit 1").fetchone()
+    """(started, keys first seen since the latest finished run started), or (None, set()) before any finished run."""
+    r = store.latest_finished_run(c)
     if not r:
         return None, set()
-    return r[0], {k for (k,) in c.execute("select key from observations where first_seen >= ?", (r[0],))}
+    return r["started"], {x["key"] for x in store.new_since_last_run(c)}
 
 
 def job_json(r):

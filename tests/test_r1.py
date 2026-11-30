@@ -1,4 +1,4 @@
-import json, threading, urllib.request, pathlib, sqlite3, sys
+import json, threading, urllib.request, pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import pytest
 from jobradar import profile as P, store, runner, rank as R, report as RP, collectors as C, cli

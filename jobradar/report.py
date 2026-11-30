@@ -9,14 +9,13 @@ from . import store, rank as R, runner, profile as P, i18n, links, updater
 
 E = html.escape
 
-FINISHED = ("succeeded", "partial", "blocked")
+FINISHED = store.FINISHED
 
 
 def latest_finished_start(c):
     """The `started` time of the latest finished run, or None. A job first seen at or after it is "new"."""
-    row = c.execute(f"select started from runs where status in ({','.join('?' * len(FINISHED))}) order by id desc limit 1",
-                    FINISHED).fetchone()
-    return row[0] if row and row[0] else None
+    row = store.latest_finished_run(c)
+    return row["started"] if row and row["started"] else None
 
 
 def is_new(r, since):

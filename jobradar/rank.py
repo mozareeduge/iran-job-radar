@@ -258,6 +258,10 @@ def rank_one(p, r, today=None):
     if r.get("live") == 0:
         pts -= 30
         why.append("ad is closed (-30)"); fa.append("آگهی بسته شده (-30)")
+    elif r.get("stale") == 1:
+        pts -= 15
+        why.append("not found by recent searches of its site; may be closed (-15)")
+        fa.append("جست‌وجوهای اخیر این آگهی را در سایتش پیدا نکرده‌اند؛ شاید بسته شده باشد (-15)")
     excluded = ""
     for w in p.get("exclude_words") or []:
         w = normalize(w)

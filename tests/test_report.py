@@ -1,5 +1,5 @@
 """Report page, local server hardening, export safety, filters and the "new since last run" badge."""
-import base64, csv, hashlib, html, io, json, pathlib, re, shutil, subprocess, sys, threading
+import base64, csv, hashlib, io, json, pathlib, re, shutil, subprocess, sys, threading
 import http.client
 from html.parser import HTMLParser
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))

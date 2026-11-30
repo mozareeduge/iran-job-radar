@@ -1,5 +1,7 @@
 # Iran Job Radar: audit and prioritized backlog
 
+**Status (v0.2.0):** items 1–24 are done; see the merged workstream commits. Open: P3.
+
 Audit of v0.1.0 (commit 3efdaa2). Every P0/P1 item below was checked against the code; the "evidence" column is what was run or read.
 Priority: **P0** = wrong or unsafe today, **P1** = large quality/effectiveness gain, **P2** = valuable polish, **P3** = later.
 Workstream letters say which parallel agent owns the files.
