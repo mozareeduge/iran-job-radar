@@ -5,7 +5,7 @@ Honest outcome: succeeded / partial (names) / blocked (reason) / cancelled.
 Resume continues the latest unfinished run: done units are skipped, blocked units are retried, rows are keyed so
 nothing duplicates."""
 import json
-from . import store, collectors as C, mcpsources as M
+from . import store, collectors as C, mcpsources as M, i18n as I
 
 NOT_CONNECTED = "not connected (no MCP endpoint token)"
 
@@ -97,11 +97,19 @@ def run(ws, p, http, sources=None, resume=False, stop_after_units=None, pages=1,
     rt = routes(ws)
     sources = check(ws, sources or None)
     terms = role_terms(p)
+    lang = "en" if p.get("ui_lang") == "en" else "fa"
+    L = I.RUN[lang]
+
+    def name(s):
+        return I.source(lang, s, C.NAMES[s])
+
+    def via(ch):
+        return I.CHANNEL[lang].get(CH_NAME[ch], CH_NAME[ch])
     prev = latest_unfinished(c) if resume else None
     if prev:
         run_id = prev["id"]
         c.execute("update runs set status='running' where id=?", (run_id,))
-        log(f"resuming run {run_id}")
+        log(L["resuming"].format(n=I.num(lang, run_id)))
     else:
         run_id = c.execute("insert into runs(started,status,summary) values(?,?,?)", (store.now(), "running", "{}")).lastrowid
     c.commit()
@@ -130,21 +138,21 @@ def run(ws, p, http, sources=None, resume=False, stop_after_units=None, pages=1,
                             dead[(s, ch)] = e.reason
                         rest = [ch2 for ch2, _ in chans[i + 1:] if (s, ch2) not in dead]
                         if rest:
-                            log(f"  {C.NAMES[s]} / {t}: {CH_NAME[ch]} failed ({e.reason}); trying the backup channel")
+                            log(L["backup"].format(src=name(s), term=t, via=via(ch), why=I.reason(lang, e.reason, s, act=False)))
                         continue
                     fresh = [r for r in rows if store.obs_key(r) not in keys]
                     store.upsert(c, fresh, run_id)
                     seen = getattr(rows, "seen", 0) + (len(rows) - len(fresh))
                     store.unit(c, run_id, s, t, "done", "", len(rows) + seen, ch)
-                    log(f"  {C.NAMES[s]} / {t}: {len(rows) + seen} jobs via {CH_NAME[ch]}" +
-                        (f" ({seen} already stored, not re-read)" if seen else ""))
+                    log(L["found"].format(src=name(s), term=t, n=I.num(lang, len(rows) + seen), via=via(ch)) +
+                        (L["seen"].format(n=I.num(lang, seen)) if seen else ""))
                     break
                 else:
                     # one channel tried = the plain reason reads best; two = say which channel said what
                     why = tried[0][1] if len(tried) == 1 else " | ".join(f"{CH_NAME[ch]}: {r}" for ch, r in tried)
                     store.unit(c, run_id, s, t, "blocked", why or "no connected channel", 0, "")
                     blocked_now.add(s)
-                    log(f"  {C.NAMES[s]} / {t}: BLOCKED {why}")
+                    log(L["blocked"].format(src=name(s), term=t, why=I.reason(lang, why or "no connected channel", s, act=False)))
                 c.commit()
                 processed += 1
             if stopped:

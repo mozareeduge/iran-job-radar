@@ -1,7 +1,7 @@
 """python -m jobradar <start|doctor|init|prefs|run|mcp|rank|report|serve|links|export|mark|note|resume|linkedin|check-update>"""
-import argparse, sys, json, pathlib, sqlite3
+import argparse, sys, json, pathlib, re
 from . import profile as P, store, collectors as C, runner, report as RP, rank as R, links as LK, resume as RS, updater as UP
-from . import mcpsources as M
+from . import mcpsources as M, i18n as I
 
 PROBES = {"quera": "https://quera.org/magnet/jobs", "irantalent": "https://www.irantalent.com/", "karboom": "https://karboom.io/jobs"}
 
@@ -72,25 +72,110 @@ def doctor(a):
 Q = {
     "fa": {"name": "اسم این پروفایل (اختیاری، مثلاً «تست‌نویس جونیور»): ",
            "roles": "چه شغل‌هایی می‌خواهید؟ عنوان‌ها را با ویرگول جدا کنید؛ فارسی و انگلیسی هر دو را بنویسید\n  (مثلاً: کنترل کیفیت, تست نرم افزار, QA engineer): ",
-           "level": "سطح شما؟ [1] جونیور  [2] میانی  [3] ارشد  (پیش‌فرض ۲): ",
+           "syn": "آگهی‌های {lang} این کار اغلب این عنوان‌ها را دارند: {titles}\nاین‌ها هم اضافه شوند؟ [ب]له / [ن]ه (پیش‌فرض نه): ",
+           "syn_fa": "فارسیِ", "syn_en": "انگلیسیِ", "syn_added": "اضافه شد: {titles}",
+           "level": "سطح شما؟ [۱] جونیور  [۲] میانی  [۳] ارشد  (پیش‌فرض ۲): ",
            "places": "کدام شهرها؟ با ویرگول (مثلاً: تهران, Tehran). خالی = هر جا: ",
            "remote": "دورکاری قبول است؟ [ب]له / [ن]ه (پیش‌فرض بله): ",
            "remote_only": "فقط دورکاری؟ [ب]له / [ن]ه (پیش‌فرض نه): ",
            "exclude": "کلمه‌هایی که نمی‌خواهید در عنوان باشد (مثلاً: فروش, بازاریابی). خالی = هیچ: ",
            "resume": "فایل یا متن رزومه (اختیاری، برای تطبیق مهارت‌ها با شرح شغل). خالی = رد شدن: ",
+           "mcp": "جابینجا و جاب‌ویژن، دو سایت بزرگ کاریابی ایران، با یک توکن رایگان از mcp.cafebazaar.ir خودکار خوانده می‌شوند.\nالان وصلشان کنیم؟ [ب]له / [ن]ه (پیش‌فرض نه): ",
+           "mcp_which": "کدام؟ [۱] جابینجا  [۲] جاب‌ویژن  [۳] هر دو  (پیش‌فرض ۳): ",
+           "mcp_token": "توکن {name} را از mcp.cafebazaar.ir بگیرید و اینجا بچسبانید (خالی = رد شدن): ",
+           "mcp_saved": "{name} وصل شد (توکن {masked}). برای امتحان: python -m jobradar mcp {src} --test",
+           "mcp_skip": "{name} وصل نشد؛ هر وقت خواستید: python -m jobradar mcp {src} --token …",
            "need_role": "دست‌کم یک عنوان شغلی لازم است."},
     "en": {"name": "Name for this profile (optional, e.g. \"Junior QA\"): ",
            "roles": "Which jobs? Separate titles with commas; give both English and Persian if you can\n  (e.g. QA engineer, software tester, کنترل کیفیت): ",
+           "syn": "{lang} ads for this work often use these titles: {titles}\nAdd them too? [y]es / [n]o (default no): ",
+           "syn_fa": "Persian", "syn_en": "English", "syn_added": "added: {titles}",
            "level": "Your level? [1] junior  [2] mid  [3] senior  (default 2): ",
            "places": "Which cities? Comma separated (e.g. Tehran, تهران). Empty = anywhere: ",
            "remote": "Is remote OK? [y]es / [n]o (default yes): ",
            "remote_only": "Remote only? [y]es / [n]o (default no): ",
            "exclude": "Words you do NOT want in a title (e.g. sales, marketing). Empty = none: ",
            "resume": "Resume file path or text summary (optional, for matching skills). Empty = skip: ",
+           "mcp": "Jobinja and JobVision, the two biggest Iranian job sites, can be read automatically with a free token from mcp.cafebazaar.ir.\nConnect now? [y]es / [n]o (default no): ",
+           "mcp_which": "Which? [1] Jobinja  [2] JobVision  [3] both  (default 3): ",
+           "mcp_token": "Paste your {name} token from mcp.cafebazaar.ir (empty = skip): ",
+           "mcp_saved": "{name} connected (token {masked}). Try it: python -m jobradar mcp {src} --test",
+           "mcp_skip": "{name} not connected; any time later: python -m jobradar mcp {src} --token …",
            "need_role": "At least one job title is needed."},
 }
-YES = {"y", "yes", "ب", "بله", "آره", "اره", "1"}
-NO = {"n", "no", "ن", "نه", "خیر", "0"}
+YES = {"y", "yes", "ب", "بله", "آره", "اره", "1", "۱"}
+NO = {"n", "no", "ن", "نه", "خیر", "0", "۰"}
+
+# fa<->en equivalents for the most common roles; used only when rank.role_synonyms is not there.
+SYN = [
+    (["QA engineer", "software tester", "qa", "tester", "quality assurance"], ["کنترل کیفیت", "تست نرم‌افزار", "تستر"]),
+    (["backend developer", "back-end developer", "backend"], ["برنامه‌نویس بک‌اند", "توسعه‌دهنده بک‌اند"]),
+    (["frontend developer", "front-end developer", "frontend"], ["برنامه‌نویس فرانت‌اند", "توسعه‌دهنده فرانت‌اند"]),
+    (["python developer"], ["برنامه‌نویس پایتون"]),
+    (["UI/UX designer", "product designer", "ui designer", "ux designer", "ui/ux"], ["طراح رابط کاربری", "طراح تجربه کاربری", "طراح محصول"]),
+    (["data analyst"], ["تحلیلگر داده"]),
+    (["product manager"], ["مدیر محصول"]),
+    (["DevOps engineer", "devops"], ["مهندس دواپس", "دواپس"]),
+    (["accountant"], ["حسابدار"]),
+    (["sales expert", "sales"], ["کارشناس فروش", "فروش"]),
+    (["digital marketing", "marketing"], ["بازاریابی", "دیجیتال مارکتینگ"]),
+    (["HR", "human resources"], ["منابع انسانی"]),
+    (["graphic designer"], ["طراح گرافیک"]),
+]
+
+
+def _norm(s):
+    s = str(s).replace("‌", " ").replace("ي", "ی").replace("ك", "ک").replace("-", " ").lower()
+    return " ".join(s.split())
+
+
+def _is_fa(s):
+    return any("؀" <= ch <= "ۿ" for ch in str(s))
+
+
+def local_synonyms(role):
+    n = _norm(role)
+    for en, fa in SYN:
+        if any(re.search(r"(?<!\w)" + re.escape(_norm(k)) + r"(?!\w)", n) for k in en + fa):
+            return fa + en
+    return []
+
+
+def suggest_titles(roles, limit=4):
+    """Titles in the language the person did not write in, so a Persian-only ad matches an English role and back.
+    Nothing when they already wrote both."""
+    has_fa, has_en = any(_is_fa(r) for r in roles), any(not _is_fa(r) for r in roles)
+    if not roles or (has_fa and has_en):
+        return []
+    fn = getattr(R, "role_synonyms", None)
+    cands = []
+    for r in roles:
+        got = []
+        if fn:
+            try: got = list(fn(r) or [])
+            except Exception: got = []
+        cands += got or local_synonyms(r)
+    seen, picked = {_norm(r) for r in roles}, []
+    for c_ in cands:
+        if c_ and _is_fa(c_) == has_en and _norm(c_) not in seen:
+            seen.add(_norm(c_)); picked.append(c_)
+    return picked[:limit]
+
+
+def mask(token):
+    t = str(token or "")
+    return "…" + t[-4:] if len(t) > 8 else "****"
+
+
+def connect_mcp(ws, source, token=None, url=None):
+    """Save one MCP source's token/url in the workspace's mcp.json (the only place a token is kept)."""
+    cfg = M.load(ws)
+    e = dict(cfg.get(source) or {})
+    if token: e["token"] = token.strip()
+    if url: e["url"] = url.strip()
+    e.setdefault("url", M.DEFAULT_URL.format(source=source))
+    cfg[source] = e
+    return e, M.save(ws, cfg)
 
 
 def split(s):
@@ -109,8 +194,26 @@ def yesno(v, default):
     return True if v in YES else False if v in NO else default
 
 
-def wizard(lang, inp=input):
-    """Ask the person, in their language, only what changes the results. Agents can skip this with flags."""
+def wizard_mcp(lang, ws, inp):
+    """Optional: connect Jobinja/JobVision through MCP. Default no; the token is saved, never printed back."""
+    q = Q[lang]
+    if not yesno(ask(q["mcp"], inp), False):
+        return
+    pick = ask(q["mcp_which"], inp).lower()
+    srcs = {"1": ["jobinja"], "۱": ["jobinja"], "2": ["jobvision"], "۲": ["jobvision"]}.get(pick, ["jobinja", "jobvision"])
+    for s in srcs:
+        nm = I.source(lang, s, C.NAMES[s])
+        tok = ask(q["mcp_token"].format(name=nm), inp)
+        if tok:
+            connect_mcp(ws, s, tok)
+            out(q["mcp_saved"].format(name=nm, masked=mask(tok), src=s))
+        else:
+            out(q["mcp_skip"].format(name=nm, src=s))
+
+
+def wizard(lang, inp=input, ws=None):
+    """Ask the person, in their language, only what changes the results. Agents can skip this with flags.
+    Given a workspace, it also offers to connect Jobinja/JobVision through MCP (Enter skips)."""
     q = Q[lang]
     name = ask(q["name"], inp)
     roles = []
@@ -119,6 +222,13 @@ def wizard(lang, inp=input):
         if roles:
             break
         out(q["need_role"])
+    sug = suggest_titles(roles)
+    if sug:
+        sep = "، " if lang == "fa" else ", "
+        other = q["syn_fa"] if not any(_is_fa(r) for r in roles) else q["syn_en"]
+        if yesno(ask(q["syn"].format(lang=other, titles=sep.join(sug)), inp), False):
+            roles += sug
+            out(q["syn_added"].format(titles=sep.join(sug)))
     lv = {"1": "junior", "2": "mid", "3": "senior", "۱": "junior", "۲": "mid", "۳": "senior",
           "junior": "junior", "mid": "mid", "senior": "senior", "جونیور": "junior", "میانی": "mid", "ارشد": "senior"}.get(ask(q["level"], inp).lower(), "mid")
     places = split(ask(q["places"], inp))
@@ -139,6 +249,8 @@ def wizard(lang, inp=input):
                 res_skills = RS.extract_skills(res_input)
         else:
             res_skills = RS.extract_skills(res_input)
+    if ws is not None:
+        wizard_mcp(lang, ws, inp)
     return P.make(None, roles, lv, places, remote, name=name, ui_lang=lang, exclude=excl, remote_only=ronly,
                   resume_path=res_path, resume_skills=res_skills)
 
@@ -159,7 +271,7 @@ def init(a):
     lang = pick_lang(a)
     flags = a.example or a.role or a.seniority or a.location
     if not flags and sys.stdin.isatty():
-        p = wizard(lang)
+        p = wizard(lang, ws=ws)
     else:
         p = P.make(a.example, a.role, a.seniority, a.location, name=a.name, ui_lang=lang, exclude=a.exclude,
                    remote_only=True if a.remote_only else None, remote_ok=False if a.no_remote else None)
@@ -173,18 +285,26 @@ def init(a):
 
 
 def show_prefs(p):
+    """The saved settings, one per line, every label and value in the person's language."""
     lang = p.get("ui_lang", "fa")
-    res_str = f" | رزومه: {len(p.get('resume_skills') or [])} مهارت" if p.get("resume_skills") else ""
-    li_str = f" | لینکدین: {p.get('linkedin_url')}" if p.get("linkedin_url") else ""
-    if lang == "fa":
-        out(f"  زبان: فارسی | عنوان‌ها: {'، '.join(p['target_roles'])} | سطح: {p['seniority']} | شهرها: {', '.join(p['locations']) or 'هر جا'}"
-            f" | دورکاری: {'بله' if p['remote_ok'] else 'نه'}{' (فقط دورکاری)' if p.get('remote_only') else ''}"
-            f" | کنارگذاشته: {', '.join(p.get('exclude_words') or []) or '-'}{res_str}{li_str}")
-    else:
-        res_str_en = f" | resume: {len(p.get('resume_skills') or [])} skills" if p.get("resume_skills") else ""
-        li_str_en = f" | linkedin: {p.get('linkedin_url')}" if p.get("linkedin_url") else ""
-        out(f"  language: English | roles: {', '.join(p['target_roles'])} | level: {p['seniority']} | places: {', '.join(p['locations']) or 'any'}"
-            f" | remote ok: {p['remote_ok']}{' (remote only)' if p.get('remote_only') else ''} | excluded: {', '.join(p.get('exclude_words') or []) or '-'}{res_str_en}{li_str_en}")
+    fa = lang == "fa"
+    lv = {"junior": "جونیور", "mid": "میانی", "senior": "ارشد"} if fa else {}
+    yes, no = ("بله", "خیر") if fa else ("yes", "no")
+    sep = "، " if fa else ", "
+    remote = (yes if p.get("remote_ok") else no) + ((" (فقط دورکاری)" if fa else " (remote only)") if p.get("remote_only") else "")
+    rows = [("زبان" if fa else "language", "فارسی" if fa else "English"),
+            ("عنوان‌ها" if fa else "roles", sep.join(p.get("target_roles") or []) or "-"),
+            ("سطح" if fa else "level", lv.get(p.get("seniority"), p.get("seniority") or "-")),
+            ("شهرها" if fa else "places", sep.join(p.get("locations") or []) or ("هر جا" if fa else "anywhere")),
+            ("دورکاری قبول است" if fa else "remote ok", remote),
+            ("کلمه‌های کنارگذاشته" if fa else "excluded words", sep.join(p.get("exclude_words") or []) or "-")]
+    if p.get("resume_skills"):
+        n = I.num(lang, len(p["resume_skills"]))
+        rows.append(("رزومه" if fa else "resume", f"{n} مهارت" if fa else f"{n} skills"))
+    if p.get("linkedin_url"):
+        rows.append(("لینکدین" if fa else "linkedin", p["linkedin_url"]))
+    for k, v in rows:
+        out(f"  {k}: {v}")
 
 
 def prefs(a):
@@ -350,12 +470,8 @@ def mcp_cmd(a):
                                             else "; the radar falls back to its other routes."))
         return 0
     if a.sources and (a.token or a.url):
-        e = dict(cfg.get(a.sources) or {})
-        if a.token: e["token"] = a.token.strip()
-        if a.url: e["url"] = a.url.strip()
-        e.setdefault("url", M.DEFAULT_URL.format(source=a.sources))
-        cfg[a.sources] = e
-        f = M.save(ws, cfg)
+        e, f = connect_mcp(ws, a.sources, a.token, a.url)
+        cfg = M.load(ws)
         out(f"connected {a.sources} -> {e['url']}")
         out(f"token stored in {f} (keep this file private; git never tracks workspace/)")
 
@@ -419,39 +535,121 @@ def run(a):
     pr = P.problems(p)
     if pr: [out(x) for x in pr]; return 2
     src = [s.strip() for x in (a.sources or []) for s in str(x).split(",") if s.strip()] or None
+    log = (lambda *x: print(*x, file=sys.stderr, flush=True)) if a.json else out   # --json: stdout is the JSON only
     try:
-        res = runner.run(ws, p, C.Http(delay=a.delay), sources=src, resume=a.resume, stop_after_units=a.stop_after_units, pages=a.pages, details=a.details, log=out)
+        res = runner.run(ws, p, C.Http(delay=a.delay), sources=src, resume=a.resume, stop_after_units=a.stop_after_units, pages=a.pages, details=a.details, log=log)
     except ValueError as e:                     # an unknown or not-yet-connected source: say what fixes it
-        out(str(e)); return 2
-    out(f"\nRUN {res['run_id']}: {res['message']}")
-    via = [f"{v['name']} via {v['via'] or 'nothing'} ({v['rows']})" for v in res.get("sources", {}).values() if v.get("status") == "ok"]
-    if via:
-        out("  " + " · ".join(via))
-    if res["outcome"] in ("succeeded", "partial"):
-        out(("قدم بعد" if p.get("ui_lang") == "fa" else "Next step") + ": python -m jobradar report")
-    return {"succeeded": 0, "partial": 3, "blocked": 4, "cancelled": 5}[res["outcome"]]
+        log(str(e)); return 2
+    rc = {"succeeded": 0, "partial": 3, "blocked": 4, "cancelled": 5}[res["outcome"]]
+    if a.json:                                  # raw English reasons, as stored: agents read these
+        print(json.dumps(res, ensure_ascii=False), flush=True); return rc
+    lang = "en" if p.get("ui_lang") == "en" else "fa"
+    out("")
+    for line in run_summary(lang, res):
+        out(line)
+    nxt = "python -m jobradar report" if res["outcome"] in ("succeeded", "partial") else \
+        "python -m jobradar run --resume" if res["outcome"] == "cancelled" else "python -m jobradar links"
+    out(("قدم بعد" if lang == "fa" else "Next step") + ": " + nxt)
+    return rc
 
 
-START = {
-    "fa": ["رادار شغلی: چند سؤال کوتاه می‌پرسیم، بعد منابع متصل‌شده را می‌گردیم و یک گزارش فارسی می‌سازیم.",
-           "اطلاعات شما فقط روی همین کامپیوتر می‌ماند و هیچ درخواستی خودکار فرستاده نمی‌شود.",
-           "۱/۳ پروفایل", "۲/۳ جست‌وجو در {src} (چند دقیقه طول می‌کشد؛ هر وقت خواستید Ctrl+C بزنید، دفعهٔ بعد از همان‌جا ادامه می‌دهد)",
-           "۳/۳ گزارش", "پروفایل قبلی پیدا شد؛ همان را به کار می‌بریم. برای تغییر: python -m jobradar prefs",
-           "بعداً: «python -m jobradar start» دوباره جست‌وجو می‌کند. برای نشان‌کردن و یادداشت: python -m jobradar serve"],
-    "en": ["Job Radar: a few short questions, then we search the connected sources and build a report.",
-           "Your data stays on this computer and nothing is applied for automatically.",
-           "1/3 Profile", "2/3 Searching {src} (takes a few minutes; Ctrl+C any time, the next run resumes)",
-           "3/3 Report", "Found your existing profile; using it. To change it: python -m jobradar prefs",
-           "Later: \"python -m jobradar start\" searches again. To save jobs and add notes: python -m jobradar serve"],
+SUMMARY = {
+    "fa": {"ok": "جست‌وجو کامل شد: {n} آگهی پیدا شد ({where}).",
+           "partial": "جست‌وجو نیمه‌موفق بود: {n} آگهی پیدا شد ({where}).",
+           "zero": "{names} برای عنوان‌های شما آگهی‌ای نداشت؛ این خطا نیست، واقعاً خالی بود.",
+           "missed": "به این‌ها نرسیدیم:", "none": "به هیچ‌کدام از سایت‌ها نرسیدیم، پس آگهی تازه‌ای نیامد:",
+           "causes": "علت‌های محتمل:",
+           "c_net": "اینترنت قطع یا ضعیف است.",
+           "c_vpn": "VPN (فیلترشکن) روشن است؛ سایت‌های کاریابی ایرانی اغلب آی‌پی خارج از ایران را می‌بندند. خاموشش کنید و دوباره امتحان کنید.",
+           "c_down": "خود سایت‌ها موقتاً در دسترس نیستند.",
+           "todo": "چه کنید:", "doctor": "برای بررسی اتصال بزنید: python -m jobradar doctor",
+           "manual": "گزارش لینک‌های جست‌وجوی دستی دارد؛ با آن‌ها همین حالا می‌توانید خودتان بگردید.",
+           "cancelled": "جست‌وجو نیمه‌کاره ماند؛ دفعهٔ بعد از همان‌جا ادامه می‌دهد."},
+    "en": {"ok": "Search finished: {n} jobs found ({where}).",
+           "partial": "Search partly worked: {n} jobs found ({where}).",
+           "zero": "{names} had no jobs for your titles; that is a real empty result, not an error.",
+           "missed": "Could not reach:", "none": "Could not reach any of the sites, so no new jobs came in:",
+           "causes": "Likely causes:",
+           "c_net": "the internet is down or weak.",
+           "c_vpn": "a VPN is on; Iranian job sites often block foreign IPs. Turn it off and try again.",
+           "c_down": "the sites themselves are down for a while.",
+           "todo": "What to do:", "doctor": "To check the connection, run: python -m jobradar doctor",
+           "manual": "The report has manual search links; you can use them right now.",
+           "cancelled": "The search stopped part-way; next time it continues where it left off."},
 }
 
 
-def source_names(ws):
+def run_summary(lang, res):
+    """How the search went, in plain words: what was found, what could not be reached and why, and what to do."""
+    S, fa = SUMMARY[lang], lang == "fa"
+    if res["outcome"] == "cancelled":
+        return [S["cancelled"]]
+    per = res.get("sources") or {}
+    name = {s: I.source(lang, s, v["name"]) for s, v in per.items()}
+    good = [s for s, v in per.items() if v["status"] != "blocked"]
+    bad = [s for s, v in per.items() if v["status"] != "ok"]
+    n = I.num(lang, sum(per[s]["rows"] for s in good))
+    where = ("، " if fa else ", ").join(f"{name[s]}: {I.num(lang, per[s]['rows'])}" for s in good)
+    lines = []
+    if res["outcome"] == "succeeded":
+        lines.append(S["ok"].format(n=n, where=where))
+    elif good:
+        lines.append(S["partial"].format(n=n, where=where))
+    zero = [name[s] for s, v in per.items() if v.get("zero_rows")]
+    if zero:
+        lines.append(S["zero"].format(names=("، " if fa else ", ").join(zero)))
+    if not bad:
+        return lines
+    lines.append(S["missed"] if good else S["none"])
+    acts, groups = [], {}                                      # (action id, source) in first-seen order
+    for s in bad:                                              # sources that failed the same way share one line
+        raw = "; ".join(per[s]["reasons"]) or "incomplete"
+        groups.setdefault(I.reason(lang, raw, s, act=False), []).append(name[s])
+        for x in I.explain(lang, raw)[1]:
+            key = (x, s if x in ("token", "connect", "url") else None)
+            if key not in acts:
+                acts.append(key)
+    lines += [f"  - {('، ' if fa else ', ').join(ns)}: {why}" for why, ns in groups.items()]
+    if not good and any(x == "net" for x, _ in acts):         # nothing reached and it looks like the network
+        lines += [S["causes"], "  - " + S["c_net"], "  - " + S["c_vpn"], "  - " + S["c_down"]]
+        acts = [k for k in acts if k[0] != "net"]
+    if acts:
+        lines.append(S["todo"])
+        lines += ["  - " + I.action(lang, x, s) for x, s in acts]
+    if not good:
+        lines += [S["doctor"], S["manual"]]
+    return lines
+
+
+START = {
+    "fa": {"hello": "رادار شغلی: چند سؤال کوتاه می‌پرسیم، بعد منابع متصل‌شده را می‌گردیم و یک گزارش فارسی می‌سازیم.",
+           "private": "اطلاعات شما فقط روی همین کامپیوتر می‌ماند و هیچ درخواستی خودکار فرستاده نمی‌شود.",
+           "s1": "۱/۳ پروفایل", "s2": "۲/۳ جست‌وجو در {src} (چند دقیقه طول می‌کشد؛ هر وقت خواستید Ctrl+C بزنید، دفعهٔ بعد از همان‌جا ادامه می‌دهد)",
+           "s3": "۳/۳ گزارش", "have": "پروفایل قبلی پیدا شد؛ همان را به کار می‌بریم. برای تغییر: python -m jobradar prefs",
+           "later": "بعداً: «python -m jobradar start» دوباره جست‌وجو می‌کند. برای نشان‌کردن و یادداشت: python -m jobradar serve",
+           "tty": "این را در یک پنجرهٔ ترمینال اجرا کنید تا بتواند سؤال بپرسد، یا بزنید: python -m jobradar init --role \"...\"",
+           "panel": "نتیجه‌ها در مرورگر باز شد. تا وقتی می‌خواهید آگهی‌ها را نشان یا پنهان کنید یا یادداشت بنویسید، این پنجره را باز نگه دارید؛ کارتان که تمام شد ببندیدش (یا Ctrl+C بزنید).",
+           "panel_url": "اگر مرورگر خودش باز نشد، این آدرس را باز کنید: {url}",
+           "bye": "پنل بسته شد؛ نشان‌ها و یادداشت‌ها ذخیره شده‌اند. دفعهٔ بعد دوباره start را اجرا کنید."},
+    "en": {"hello": "Job Radar: a few short questions, then we search the connected sources and build a report.",
+           "private": "Your data stays on this computer and nothing is applied for automatically.",
+           "s1": "1/3 Profile", "s2": "2/3 Searching {src} (takes a few minutes; Ctrl+C any time, the next run resumes)",
+           "s3": "3/3 Report", "have": "Found your existing profile; using it. To change it: python -m jobradar prefs",
+           "later": "Later: \"python -m jobradar start\" searches again. To save jobs and add notes: python -m jobradar serve",
+           "tty": "Run this in a terminal window so it can ask questions, or use: python -m jobradar init --role \"...\"",
+           "panel": "Your results are open in the browser. Keep this window open to save/hide jobs and write notes; close it (or press Ctrl+C) when done.",
+           "panel_url": "If the browser did not open by itself, open: {url}",
+           "bye": "Panel closed; your saved jobs and notes are kept. Run start again next time."},
+}
+
+
+def source_names(ws, lang="en"):
     """The sources a run would touch, for a headline that never lies about what will be searched."""
     try:
-        return ", ".join(C.NAMES[s] for s in runner.routes(ws))
+        ss = list(runner.routes(ws))
     except Exception:
-        return ", ".join(C.NAMES[s] for s in C.ORDER if s in C.UNITS)
+        ss = [s for s in C.ORDER if s in C.UNITS]
+    return ("، " if lang == "fa" else ", ").join(I.source(lang, s, C.NAMES[s]) for s in ss)
 
 
 def start(a):
@@ -460,28 +658,56 @@ def start(a):
     have = (ws / "profile.json").exists()
     lang = P.load(ws).get("ui_lang", "fa") if have else pick_lang(a)
     m = START[lang]
-    out(m[0]); out(m[1]); out(""); out(m[2])
+    out(m["hello"]); out(m["private"]); out(""); out(m["s1"])
     if have:
-        out(m[5]); show_prefs(P.load(ws))
+        out(m["have"]); show_prefs(P.load(ws))
     else:
         if not sys.stdin.isatty():
-            out("Run this in a terminal window so it can ask questions, or use: python -m jobradar init --role \"...\""); return 2
-        p = wizard(lang); P.save(ws, p); store.conn(ws).close(); show_prefs(p)
-        for _, en, fa in P.tips(p): out("💡 " + (fa if lang == "fa" else en))
+            out(m["tty"]); return 2
+        p = wizard(lang, ws=ws); P.save(ws, p); store.conn(ws).close()
+        out(""); show_prefs(p)
+        for _, en, fa in P.tips(p): out("- " + (fa if lang == "fa" else en))
     p = P.load(ws)
     pr = P.problems(p)
     if pr: [out(x) for x in pr]; return 2
-    out(""); out(m[3].format(src=source_names(ws) or "-"))
+    out(""); out(m["s2"].format(src=source_names(ws, lang) or "-"))
     res = runner.run(ws, p, C.Http(delay=a.delay), resume=True, log=out)
-    out(f"   {res['message']}")
-    out(""); out(m[4])
+    out("")
+    for line in run_summary(lang, res):
+        out(line)
+    rc = {"succeeded": 0, "partial": 0, "blocked": 4, "cancelled": 5}[res["outcome"]]
+    out(""); out(m["s3"])
     f = RP.write_report(ws); out(f"   {f}")
+    if not (a.static or a.no_open or res["outcome"] == "cancelled") and sys.stdin.isatty():
+        return panel(ws, m, rc, f)
     if not a.no_open:
-        import webbrowser
-        try: webbrowser.open(f.resolve().as_uri())
-        except Exception: pass
-    out(""); out(m[6])
-    return 0
+        open_in_browser(f.resolve().as_uri())
+    out(""); out(m["later"])
+    return rc
+
+
+def open_in_browser(url):
+    import webbrowser
+    try: webbrowser.open(url)
+    except Exception: pass
+
+
+def panel(ws, m, rc, static_file):
+    """The interactive report (save / hide / notes) on localhost, open until the window closes or Ctrl+C."""
+    try:
+        srv = RP.serve(ws, 8765)
+    except OSError:                                   # no free port: the static report still works
+        open_in_browser(static_file.resolve().as_uri()); out(""); out(m["later"]); return rc
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    open_in_browser(url)
+    out(""); out(m["panel"]); out(m["panel_url"].format(url=url))
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        out(""); out(m["bye"])
+    finally:
+        srv.server_close()
+    return rc
 
 
 def rank_cmd(a):
@@ -519,38 +745,46 @@ def note(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="jobradar"); ap.add_argument("--workspace", "-w", help="workspace folder (default ./workspace or $JOBRADAR_WORKSPACE)")
+    ws_help = "workspace folder (default ./workspace or $JOBRADAR_WORKSPACE)"
+    ap = argparse.ArgumentParser(prog="jobradar"); ap.add_argument("--workspace", "-w", help=ws_help)
     sp = ap.add_subparsers(dest="cmd", required=True)
-    s = sp.add_parser("doctor"); s.add_argument("--offline", action="store_true"); s.set_defaults(f=doctor)
-    s = sp.add_parser("init"); s.add_argument("--example", choices=list(P.EXAMPLES)); s.add_argument("--role", action="append", default=[])
+    # --workspace also after the command name (jobradar start --workspace X); SUPPRESS keeps a value given before it
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--workspace", "-w", default=argparse.SUPPRESS, help=ws_help)
+
+    def add(*names, **kw):
+        return sp.add_parser(*names, parents=[common], **kw)
+    s = add("doctor"); s.add_argument("--offline", action="store_true"); s.set_defaults(f=doctor)
+    s = add("init"); s.add_argument("--example", choices=list(P.EXAMPLES)); s.add_argument("--role", action="append", default=[])
     s.add_argument("--seniority", choices=["junior", "mid", "senior"]); s.add_argument("--location", action="append", default=[]); s.add_argument("--name", default="")
     s.add_argument("--force", action="store_true"); s.add_argument("--lang", choices=["fa", "en"], help="interface language (default fa)")
     s.add_argument("--exclude", action="append", default=[], help="hide jobs whose title has this word"); s.add_argument("--remote-only", action="store_true")
     s.add_argument("--no-remote", action="store_true"); s.set_defaults(f=init)
-    s = sp.add_parser("prefs", help="show or change preferences")
+    s = add("prefs", help="show or change preferences")
     s.add_argument("--lang", choices=["fa", "en"]); s.add_argument("--add-role", action="append", default=[]); s.add_argument("--remove-role", action="append", default=[])
     s.add_argument("--seniority", choices=["junior", "mid", "senior"]); s.add_argument("--location", action="append", default=None)
     s.add_argument("--remote", choices=["yes", "no"]); s.add_argument("--remote-only", choices=["yes", "no"])
     s.add_argument("--exclude", action="append", default=[]); s.add_argument("--unexclude", action="append", default=[])
     s.add_argument("--resume", help="path to resume file (.txt, .md, .pdf) or resume text"); s.add_argument("--clear-resume", action="store_true")
     s.add_argument("--linkedin", help="LinkedIn profile URL"); s.add_argument("--clear-linkedin", action="store_true"); s.set_defaults(f=prefs)
-    s = sp.add_parser("resume", help="add or view resume and extracted skills for matching")
+    s = add("resume", help="add or view resume and extracted skills for matching")
     s.add_argument("source", nargs="?", help="file path (.txt, .md, .pdf) or direct resume text")
     s.add_argument("--show", action="store_true", help="show current resume and extracted skills")
     s.add_argument("--clear", action="store_true", help="clear resume and extracted skills")
     s.add_argument("--add-skill", action="append", default=[], help="add custom skill(s) separated by commas")
     s.set_defaults(f=resume_cmd)
-    s = sp.add_parser("linkedin", help="set or clear LinkedIn profile URL or headline")
+    s = add("linkedin", help="set or clear LinkedIn profile URL or headline")
     s.add_argument("url", nargs="?", help="LinkedIn profile URL")
     s.add_argument("--headline", help="pasted LinkedIn headline/summary to extract skills from")
     s.add_argument("--clear", action="store_true", help="clear LinkedIn info")
     s.set_defaults(f=linkedin_cmd)
-    s = sp.add_parser("check-update", aliases=["update"], help="check if a newer version is available on GitHub")
+    s = add("check-update", aliases=["update"], help="check if a newer version is available on GitHub")
     s.set_defaults(f=check_update_cmd)
-    s = sp.add_parser("start", help="guided: ask, search, report, open (start here)"); s.add_argument("--lang", choices=["fa", "en"])
-    s.add_argument("--delay", type=float, default=1.0); s.add_argument("--no-open", action="store_true"); s.set_defaults(f=start)
-    sp.add_parser("links", help="search links to open yourself (LinkedIn, e-estekhdam, and the sources connected through MCP)").set_defaults(f=links_cmd)
-    s = sp.add_parser("mcp", help="connect, inspect or test an MCP source endpoint (jobinja jobvision irantalent quera ponisha)")
+    s = add("start", help="guided: ask, search, report, open (start here)"); s.add_argument("--lang", choices=["fa", "en"])
+    s.add_argument("--delay", type=float, default=1.0); s.add_argument("--no-open", action="store_true", help="write the report, open nothing")
+    s.add_argument("--static", action="store_true", help="open the static report file and exit (no interactive panel)"); s.set_defaults(f=start)
+    add("links", help="search links to open yourself (LinkedIn, e-estekhdam, and the sources connected through MCP)").set_defaults(f=links_cmd)
+    s = add("mcp", help="connect, inspect or test an MCP source endpoint (jobinja jobvision irantalent quera ponisha)")
     s.add_argument("sources", nargs="?", choices=list(M.SPECS), help="one source (default: all of them)")
     s.add_argument("--token", help="Bearer token for this MCP endpoint (saved in the workspace's mcp.json)")
     s.add_argument("--url", help="MCP server URL (default: https://mcp.cafebazaar.ir/mcp/<source>)")
@@ -561,18 +795,24 @@ def main(argv=None):
     s.add_argument("--pages", type=int, default=1, help="pages per --test search")
     s.add_argument("--offline", action="store_true", help="show the configuration only, no network")
     s.set_defaults(f=mcp_cmd)
-    s = sp.add_parser("run"); s.add_argument("--resume", action="store_true")
+    s = add("run"); s.add_argument("--resume", action="store_true")
     s.add_argument("--sources", nargs="*", help="run only these: jobinja jobvision irantalent quera ponisha karboom")
     s.add_argument("--pages", type=int, default=1); s.add_argument("--details", type=int, default=8, help="detail pages fetched per search"); s.add_argument("--delay", type=float, default=1.0)
-    s.add_argument("--stop-after-units", type=int, default=None, help="stop (as if cancelled) after N searches"); s.set_defaults(f=run)
-    s = sp.add_parser("rank"); s.add_argument("--top", type=int, default=15); s.set_defaults(f=rank_cmd)
-    sp.add_parser("report").set_defaults(f=report)
-    s = sp.add_parser("serve"); s.add_argument("--port", type=int, default=8765); s.set_defaults(f=serve)
-    s = sp.add_parser("export"); s.add_argument("--format", choices=["csv", "json"], default="csv"); s.set_defaults(f=export)
-    s = sp.add_parser("mark"); s.add_argument("key"); s.add_argument("state", choices=["saved", "hidden", "none"]); s.set_defaults(f=mark)
-    s = sp.add_parser("note"); s.add_argument("key"); s.add_argument("text"); s.set_defaults(f=note)
+    s.add_argument("--stop-after-units", type=int, default=None, help="stop (as if cancelled) after N searches")
+    s.add_argument("--json", action="store_true", help="print the result as JSON (raw reasons) on stdout; progress goes to stderr")
+    s.set_defaults(f=run)
+    s = add("rank"); s.add_argument("--top", type=int, default=15); s.set_defaults(f=rank_cmd)
+    add("report").set_defaults(f=report)
+    s = add("serve"); s.add_argument("--port", type=int, default=8765); s.set_defaults(f=serve)
+    s = add("export"); s.add_argument("--format", choices=["csv", "json"], default="csv"); s.set_defaults(f=export)
+    s = add("mark"); s.add_argument("key"); s.add_argument("state", choices=["saved", "hidden", "none"]); s.set_defaults(f=mark)
+    s = add("note"); s.add_argument("key"); s.add_argument("text"); s.set_defaults(f=note)
     a = ap.parse_args(argv)
     if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
         try: sys.stdout.reconfigure(encoding="utf-8")
         except Exception: pass
-    return a.f(a)
+    try:
+        return a.f(a)
+    except KeyboardInterrupt:                   # Ctrl+C anywhere: a friendly line, never a traceback
+        out("\nمتوقف شد. / Stopped.")
+        return 130

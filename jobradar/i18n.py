@@ -78,23 +78,54 @@ CLI = {
     },
 }
 
-# What each block reason means, in plain words, for a person who is not technical.
-REASON_FA = {
-    "http 403": "سایت دسترسی را بست (۴۰۳)",
-    "http 429": "سایت گفت درخواست زیاد است؛ کمی بعد دوباره امتحان کنید",
-    "login wall": "سایت ورود به حساب می‌خواهد؛ رادار هرگز وارد حساب نمی‌شود",
-    "network error": "اتصال برقرار نشد (اینترنت، فیلتر یا قطعی سایت)",
-    "unexpected page format": "شکل صفحه عوض شده؛ احتمالاً نیاز به به‌روزرسانی رادار",
-    "source down": "سایت در دسترس نبود",
-    "mcp 401": "توکن MCP گم یا خراب است (توکن را درست کنید)",
-    "mcp 403": "سرور MCP دسترسی را بست",
-    "mcp 404": "آدرس سرور MCP پیدا نشد",
-    "mcp 429": "سرور MCP زیادی درخواست گرفت؛ کمی بعد دوباره",
-    "mcp http": "سرور MCP جواب نداد",
-    "MCP server published no tools": "سرور MCP هیچ ابزاری اعلام نکرد",
-    "MCP server has no job-search tool": "سرور MCP ابزار جست‌وجوی شغل ندارد",
-    "unexpected MCP result shape": "شکل جواب MCP را نشناختیم (نسخه رادار را به‌روز کنید)",
+# Progress lines printed while a run goes; {src}/{term}/{n} are filled in by runner.py.
+RUN = {
+    "fa": {"resuming": "ادامهٔ جست‌وجوی شمارهٔ {n} از همان‌جا که مانده بود",
+           "found": "  {src} / {term}: {n} آگهی ({via})", "seen": " ({n} تا از قبل داشتیم و دوباره خوانده نشد)",
+           "backup": "  {src} / {term}: {via} نشد ({why})؛ راه پشتیبان را امتحان می‌کنیم",
+           "blocked": "  {src} / {term}: نشد ← {why}"},
+    "en": {"resuming": "resuming run {n}",
+           "found": "  {src} / {term}: {n} jobs via {via}", "seen": " ({n} already stored, not re-read)",
+           "backup": "  {src} / {term}: {via} failed ({why}); trying the backup channel",
+           "blocked": "  {src} / {term}: not reached: {why}"},
 }
+
+# What each block reason means, in plain words, for a person who is not technical, and what to do about it.
+# The raw English reason stays in the database and in --json output (agents read it); people see these.
+# Order matters: the first entry whose key appears in the raw text wins.
+REASONS = [
+    # (keys found in the raw reason, Persian, English, action id)
+    (("not connected", "no connected channel"), "وصل نیست (توکن MCP ندارد)", "not connected (no MCP token)", "connect"),
+    (("mcp 401", "token"), "توکن MCP درست نیست", "the MCP token is wrong or missing", "token"),
+    (("mcp 403",), "سرور MCP دسترسی را بست", "the MCP server refused access", "net"),
+    (("mcp 404",), "آدرس سرور MCP پیدا نشد", "the MCP server address was not found", "url"),
+    (("mcp 429", "http 429", "rate limited"), "سایت گفت درخواست‌ها زیاد است", "the site says there were too many requests", "later"),
+    (("network error",), "اتصال به سایت برقرار نشد (اینترنت، فیلتر یا قطعی سایت)", "could not connect to the site", "net"),
+    (("http 403", "access refused"), "سایت دسترسی را بست", "the site refused access", "net"),
+    (("source down", "source unavailable", "mcp http"), "سایت در دسترس نبود", "the site is down right now", "later"),
+    (("login wall",), "سایت ورود به حساب می‌خواهد و رادار هرگز وارد حساب نمی‌شود", "the site asks for a login and the radar never logs in", "manual"),
+    (("unexpected page format",), "شکل صفحهٔ سایت عوض شده", "the site's page layout changed", "update"),
+    (("published no tools", "no job-search tool", "unexpected MCP", "no keyword argument"),
+     "جواب سرور MCP را نشناختیم", "the MCP server's answer was not recognised", "update"),
+    (("session expired",), "نشست MCP تمام شد", "the MCP session expired", "later"),
+]
+ACTIONS = {
+    "net": ("اینترنت را بررسی کنید؛ اگر VPN (فیلترشکن) روشن است خاموشش کنید، چون سایت‌های کاریابی ایرانی اغلب آی‌پی خارج از ایران را می‌بندند.",
+            "Check your internet; if a VPN is on, turn it off (Iranian job sites often block foreign IPs)."),
+    "token": ("توکن را از mcp.cafebazaar.ir دوباره بگیرید و بزنید: python -m jobradar mcp {src} --token …",
+              "Get it again from mcp.cafebazaar.ir and run: python -m jobradar mcp {src} --token …"),
+    "connect": ("برای خواندن خودکار، توکن رایگان را از mcp.cafebazaar.ir بگیرید و بزنید: python -m jobradar mcp {src} --token …",
+                "To read it automatically, get a free token from mcp.cafebazaar.ir and run: python -m jobradar mcp {src} --token …"),
+    "url": ("آدرس را بررسی کنید: python -m jobradar mcp {src} --offline",
+            "Check the address: python -m jobradar mcp {src} --offline"),
+    "later": ("چند دقیقهٔ دیگر دوباره امتحان کنید.", "Try again in a few minutes."),
+    "manual": ("از لینک‌های جست‌وجوی دستی در گزارش استفاده کنید.", "Use the manual search links in the report."),
+    "update": ("نسخهٔ تازهٔ رادار را بگیرید: python -m jobradar check-update", "Get the newest radar: python -m jobradar check-update"),
+}
+REASON_FA = {keys[0]: fa for keys, fa, _, _ in REASONS}        # kept for older callers
+CHANNEL = {"fa": {"MCP": "از راه MCP", "site scanner": "خواندن مستقیم سایت"}, "en": {}}
+SOURCE_FA = {"jobinja": "جابینجا", "jobvision": "جاب‌ویژن", "irantalent": "ایران‌تلنت", "quera": "کوئرا مگنت",
+             "ponisha": "پونیشا", "karboom": "کاربوم"}
 
 
 def t(lang):
@@ -105,13 +136,63 @@ def c(lang):
     return CLI.get(lang) or CLI["en"]
 
 
-def reason(lang, text):
-    if lang != "fa":
-        return text
-    for k, v in REASON_FA.items():
-        if k in text:
-            return f"{v} ({text})"
-    return text
+def source(lang, s, name=None):
+    """A source's display name: Persian in the Persian interface, the site's own name otherwise."""
+    return SOURCE_FA.get(s, name or s) if lang == "fa" else (name or s)
+
+
+def _match(frag):
+    low = frag.lower()
+    for keys, fa, en, act in REASONS:
+        for k in keys:
+            i = low.find(k.lower())
+            if i >= 0:
+                return i, fa, en, act
+    return None
+
+
+def explain(lang, raw):
+    """raw reason -> ([plain phrases], [action ids]). Unknown text is kept as it is (never hidden)."""
+    fa = lang == "fa"
+    whats, acts = [], []
+    for part in str(raw or "").split(" | "):
+        for frag in part.split("; "):
+            frag = frag.strip()
+            if not frag:
+                continue
+            m = _match(frag)
+            if not m:
+                w = frag
+            else:
+                i, pfa, pen, act = m
+                head = frag[:i].strip()
+                prefix = head[:-1].strip() if head.endswith(":") else ""   # a label: "MCP", "site scanner", "Quera Magnet"
+                for k, v in CHANNEL["fa" if fa else "en"].items():
+                    prefix = prefix.replace(k, v)
+                phrase = pfa if fa else pen
+                w = prefix + ": " + phrase if prefix else (phrase if fa else phrase[0].upper() + phrase[1:])
+                if act not in acts:
+                    acts.append(act)
+            if w not in whats:
+                whats.append(w)
+    return whats, acts
+
+
+def action(lang, act, src=None):
+    fa, en = ACTIONS[act]
+    return (fa if lang == "fa" else en).format(src=src or "<source>")
+
+
+def reason(lang, text, source=None, act=True):
+    """A raw block reason ("network error: ConnectionError", "http 403 (access refused)", "MCP: … | site scanner: …")
+    as one short plain sentence in the person's language, plus what to do next (act=False leaves the action out)."""
+    whats, acts = explain(lang, text)
+    if not whats:
+        return str(text or "")
+    s = ("؛ " if lang == "fa" else "; ").join(whats)
+    if act and acts:
+        s += ". " + " ".join(action(lang, x, source) for x in acts)
+    return s
 
 
 FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
