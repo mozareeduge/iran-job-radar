@@ -343,7 +343,8 @@ def test_new_badge_follows_latest_finished_run(tmp_path):
     assert re.search(r'class="newcount">.*?<b>2</b> new since the last run', page)
     add_run(ws, "2026-01-04T00:00:00", "blocked")                      # a later finished run: nothing is new any more
     assert RP.new_jobs(ws) == []
-    assert "<b>0</b> new since the last run" in RP.render(ws)
+    page = RP.render(ws)                                               # zero new: the header badge is not shown at all
+    assert "new since the last run" not in page and 'class="newcount"' not in page
 
 
 def test_new_badge_in_persian(tmp_path):
@@ -440,3 +441,189 @@ def test_filter_js_behaviour_under_node(tmp_path):
     assert shown[2] == [k1] and shown[3] == [k1] and shown[4] == [k2]
     assert shown[5] == [k2] and shown[6] == [k1] and shown[7] == [k2]
     assert shown[8] == sorted([k1, k2]) and shown[9] == [] and res[9]["count"] == "۰"
+
+
+# ---------------------------------------------------------------- empty states, layout order, dates
+
+from jobradar import jalali as J, runner  # noqa: E402
+import datetime as _dt  # noqa: E402
+
+
+class DeadHTTP:
+    def get(self, *a, **k):
+        raise ConnectionError("no route")
+    post = get
+
+
+def blocked_ws(tmp_path, lang="fa", rows=()):
+    ws = seed(tmp_path, list(rows), lang=lang)
+    runner.run(ws, P.load(ws), DeadHTTP(), log=lambda *a: None)
+    return ws
+
+
+def add_summary_run(ws, status, sources):
+    c = store.conn(ws)
+    c.execute("insert into runs(started,finished,status,summary) values(?,?,?,?)",
+              ("2026-11-30T09:00:00", "2026-11-30T09:05:00", status, json.dumps({"message": status, "sources": sources})))
+    c.commit()
+    c.close()
+
+
+def why_of(page):
+    m = re.search(r'id="diagnosis" data-why="([a-z_]+)"', page)
+    return m.group(1) if m else None
+
+
+def test_empty_state_no_run_yet(tmp_path):
+    for lang, text in (("fa", "هنوز جست‌وجویی انجام نشده"), ("en", "No search has run yet")):
+        page = RP.render(seed(tmp_path / lang, [], lang=lang))
+        assert why_of(page) == "no_run" and text in page
+        assert "add more titles" not in page.lower() and "VPN" not in page
+
+
+def test_empty_state_every_source_blocked_says_why_and_what_to_do(tmp_path):
+    page = RP.render(blocked_ws(tmp_path, "fa"))
+    assert why_of(page) == "blocked"
+    assert "به هیچ‌کدام از سایت‌های کاریابی وصل نشدیم" in page and "اینترنت خود را بررسی کنید" in page
+    assert "VPN" in page and "IP خارج از ایران" in page and "python -m jobradar run" in page
+    assert "عنوان‌های بیشتری" not in page                     # the wrong advice is gone
+    en = RP.render(blocked_ws(tmp_path / "en", "en"))
+    assert why_of(en) == "blocked" and "None of the job sites could be reached" in en
+    assert "turn it off" in en and "foreign IP" in en and "Add more titles" not in en
+
+
+def test_empty_state_sites_answered_but_nothing_matched(tmp_path):
+    ws = seed(tmp_path, [job("1", "Sales manager")], lang="en")
+    add_summary_run(ws, "succeeded", {"quera": {"name": "Quera Magnet", "status": "ok", "reasons": []}})
+    page = RP.render(ws)
+    assert why_of(page) == "no_match" and "Add more titles" in page and "VPN" not in page
+    assert "1 other jobs were found" in page
+
+
+def test_empty_state_partial_run(tmp_path):
+    ws = seed(tmp_path, [], lang="en")
+    add_summary_run(ws, "partial", {"quera": {"name": "Quera Magnet", "status": "ok", "reasons": []},
+                                    "karboom": {"name": "Karboom", "status": "blocked", "reasons": ["http 429 (rate limited)"]}})
+    page = RP.render(ws)
+    assert why_of(page) == "partial_empty" and "Some sites could not be reached" in page and "Add more titles" in page
+    assert "too many requests" in page
+
+
+def test_manual_links_come_first_when_blocked_and_last_when_fine(tmp_path):
+    page = RP.render(blocked_ws(tmp_path, "fa"))
+    i_diag, i_manual, i_comp, i_cov = (page.index(x) for x in ('id="diagnosis"', 'id="manual"', 'id="companies"', 'id="coverage"'))
+    assert i_diag < i_manual < i_comp < i_cov
+    assert 'id="ranked"' not in page and 'id="f-q"' not in page          # no filter bar over zero jobs
+    # blocked again, but older jobs exist: the links still lead, the jobs follow
+    page = RP.render(blocked_ws(tmp_path / "old", "en", rows=[job("1", "QA Engineer")]))
+    assert why_of(page) == "blocked" and "earlier searches" in page
+    assert page.index('id="manual"') < page.index('id="ranked"') < page.index('id="coverage"')
+    # a normal run: header, status, jobs, coverage, manual, companies, footer
+    ws = seed(tmp_path / "ok", [job("1", "QA Engineer")], lang="en")
+    add_summary_run(ws, "succeeded", {"quera": {"name": "Quera Magnet", "status": "ok", "reasons": []}})
+    page = RP.render(ws)
+    order = [page.index(x) for x in ("<h1>", 'id="status"', 'id="f-q"', 'id="ranked"', 'id="coverage"', 'id="manual"',
+                                     'id="companies"', 'id="static-note"')]
+    assert order == sorted(order) and why_of(page) is None
+
+
+def test_blocked_reasons_are_plain_isolated_list_items(tmp_path):
+    page = RP.render(blocked_ws(tmp_path, "fa"))
+    status = re.search(r'<div class="banner blocked" id="status">(.*?)</div>', page, re.S).group(1)
+    items = re.findall(r"<li>(.*?)</li>", status)
+    assert items and all("اتصال برقرار نشد" in i and "<bdi" in i for i in items)
+    visible = re.sub(r"<[^>]+>", "", status)
+    assert "network error" not in visible and "ConnectionError" not in visible   # raw English only in a tooltip
+    assert "کوئرا مگنت" in visible and "کاربوم" in visible
+    assert RP.plain_reason("en", "network error: Timeout")[0].startswith("could not connect")
+    both = RP.reason_html("fa", "MCP: mcp 401 (token missing or wrong) | site scanner: network error: X")
+    assert "<bdi>MCP</bdi>" in both and "اسکنر سایت" in both and "توکن MCP" in both
+    unknown = RP.reason_html("fa", "weird thing")
+    assert 'dir="ltr"' in unknown and "weird thing" in unknown and "خطای دیگر" in unknown
+
+
+def test_new_badge_hidden_at_zero_and_shown_above_zero(tmp_path):
+    ws = seed(tmp_path, [job("1", "QA Engineer")], lang="fa")
+    add_summary_run(ws, "succeeded", {})
+    set_first_seen(ws, key(job("1", "")), "2000-01-01T00:00:00")
+    page = RP.render(ws)
+    assert 'class="newcount"' not in page and "آگهی جدید" not in page
+    set_first_seen(ws, key(job("1", "")), "2099-01-01T00:00:00")
+    assert "<b>۱</b> آگهی جدید از آخرین جست‌وجو" in RP.render(ws)
+
+
+def test_coverage_collapsed_when_all_ok_and_open_when_blocked(tmp_path):
+    ws = seed(tmp_path, [job("1", "QA Engineer")], lang="en")
+    c = store.conn(ws)
+    rid = c.execute("insert into runs(started,finished,status,summary) values(?,?,?,?)",
+                    ("2026-11-30T09:00:00", "2026-11-30T09:05:00", "succeeded", "{}")).lastrowid
+    for s, n in (("quera", 70), ("karboom", 50), ("irantalent", 0)):
+        store.unit(c, rid, s, "qa", "done", "", n, "direct")
+    c.commit()
+    c.close()
+    page = RP.render(ws)
+    tag = re.search(r'<details class="coverage" id="coverage"[^>]*>', page).group(0)
+    assert " open" not in tag
+    assert re.search(r'class="cov-sum">3 sites searched · 120 ads · all ok · 3 not connected<', page)
+    assert '<details class="coverage" id="coverage" open>' in RP.render(blocked_ws(tmp_path / "b", "en"))
+
+
+def test_not_connected_rows_explain_and_give_the_command(tmp_path):
+    page = RP.render(blocked_ws(tmp_path, "fa"))
+    assert "توکن رایگان" in page and "https://mcp.cafebazaar.ir/servers/jobvision" in page
+    assert "python -m jobradar mcp jobvision --token TOKEN" in page and "python -m jobradar mcp jobinja --token TOKEN" in page
+    assert "automatically, get a free token at" in RP.render(blocked_ws(tmp_path / "en", "en"))
+
+
+def test_static_footer_explains_the_panel(tmp_path):
+    page = RP.render(seed(tmp_path, [job("1", "QA Engineer")], lang="fa"))
+    assert "پنل" in page and "start" in page and "python -m jobradar serve" in page
+    assert "panel" in RP.render(seed(tmp_path / "en", [job("1", "QA Engineer")], lang="en"))
+    assert 'id="static-note"' not in RP.render(seed(tmp_path / "i", [job("1", "QA Engineer")]), interactive=True)
+
+
+@pytest.mark.parametrize("g,j", [("2026-03-21", (1405, 1, 1)), ("2024-03-20", (1403, 1, 1)), ("2025-03-21", (1404, 1, 1)),
+                                 ("2026-11-30", (1405, 9, 9)), ("2025-03-20", (1403, 12, 30)), ("2024-03-19", (1402, 12, 29)),
+                                 ("1979-02-11", (1357, 11, 22)), ("2026-03-20", (1404, 12, 29))])
+def test_jalali_known_pairs(g, j):
+    assert J.to_jalali(g) == j
+
+
+def test_jalali_formats_and_every_day_steps_by_one():
+    assert J.numeric("2026-11-30") == "۱۴۰۵/۰۹/۰۹" and J.numeric("2026-11-30", persian=False) == "1405/09/09"
+    assert J.long_fa("2026-11-30") == "۹ آذر ۱۴۰۵"
+    assert J.stamp("fa", "2026-11-30T14:05:00") == "۹ آذر ۱۴۰۵، ساعت ۱۴:۰۵" and J.stamp("en", "2026-11-30T14:05:00") == "2026-11-30 14:05"
+    d, prev = _dt.date(2020, 1, 1), J.to_jalali(_dt.date(2019, 12, 31))
+    while d < _dt.date(2031, 1, 1):                         # no gaps, no repeats; months of 31/30 days, Esfand 29 or 30
+        cur = J.to_jalali(d)
+        if cur[2] != 1:
+            assert cur == (prev[0], prev[1], prev[2] + 1)
+        else:
+            assert prev[2] == (31 if prev[1] <= 6 else 30 if prev[1] <= 11 else prev[2]) and prev[2] in (29, 30, 31)
+        prev, d = cur, d + _dt.timedelta(days=1)
+
+
+def test_relative_ages():
+    t = _dt.date(2026, 11, 30)
+    cases = {0: ("امروز", "today"), 1: ("دیروز", "yesterday"), 2: ("۲ روز پیش", "2 days ago"), 7: ("۱ هفته پیش", "1 week ago"),
+             21: ("۳ هفته پیش", "3 weeks ago"), 45: ("۱ ماه پیش", "1 month ago"), 400: ("۱ سال پیش", "1 year ago")}
+    for n, (fa, en) in cases.items():
+        d = (t - _dt.timedelta(days=n)).isoformat()
+        assert J.ago("fa", d, t) == fa and J.ago("en", d, t) == en
+    assert J.posted("fa", "2026-11-28", t) == "۲ روز پیش (۷ آذر ۱۴۰۵)"
+    assert J.posted("en", "2026-11-28", t) == "2 days ago (2026-11-28)"
+    assert J.posted("fa", "2026-12-05", t) == "۱۴ آذر ۱۴۰۵" and J.ago("en", "2026-12-05", t) == ""
+    assert J.posted("en", "soon", t) == "soon" and J.ago("fa", "", t) == ""
+
+
+def test_card_dates_are_jalali_in_persian_and_iso_in_english(tmp_path, monkeypatch):
+    monkeypatch.setattr(RP, "today", lambda: _dt.date(2026, 11, 30))
+    page = RP.render(seed(tmp_path, [job("1", "QA Engineer", posted_at="2026-11-28")], lang="fa"))
+    assert "۲ روز پیش (۷ آذر ۱۴۰۵)" in page and "2026-11-28" not in page
+    page = RP.render(seed(tmp_path / "en", [job("1", "QA Engineer", posted_at="2026-11-28")], lang="en"))
+    assert "2 days ago (2026-11-28)" in page
+
+
+def test_mobile_css_has_touch_targets_and_stacked_tables():
+    assert "@media(max-width:600px)" in RP.CSS and "table.stack" in RP.CSS and "attr(data-label)" in RP.CSS
+    assert RP.CSS.count("min-height:40px") >= 4 and "flex-wrap:wrap" in RP.CSS
