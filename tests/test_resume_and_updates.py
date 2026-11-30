@@ -14,7 +14,8 @@ def test_extract_skills_from_text():
     assert "docker" in skills
     assert "postgresql" in skills
     assert "react" in skills
-    assert "تست نرم‌افزار" in skills
+    assert "software testing" in skills       # «تست نرم‌افزار» is reported under its canonical name
+    assert "ui design" in skills              # «طراحی رابط کاربری»
 
 
 def test_normalize_linkedin_url():
