@@ -194,8 +194,8 @@ def test_a_jalali_year_is_dropped_not_guessed():
 def test_unconnected_mcp_source_is_refused_with_the_fix(tmp_path):
     w = ws(tmp_path)
     with pytest.raises(ValueError) as e:
-        run(w, None, sources=["jobvision"])
-    assert "mcp jobvision --token" in str(e.value)
+        run(w, None, sources=["ponisha"])                                 # MCP-only source
+    assert "mcp ponisha --token" in str(e.value)
 
 
 def test_mcp_is_first_and_the_own_scanner_is_the_backup(tmp_path):
@@ -204,7 +204,10 @@ def test_mcp_is_first_and_the_own_scanner_is_the_backup(tmp_path):
     def chans(source):
         return [ch for ch, _ in runner.routes(w).get(source, [])]
 
-    assert chans("quera") == ["direct"] and chans("jobvision") == []     # not connected: crawler first, MCP absent
+    assert chans("quera") == ["direct"] and chans("ponisha") == []       # not connected: crawler first, MCP absent
+    assert chans("jobvision") == ["direct"] and chans("jobinja") == ["direct"]   # own crawler, no token needed
+    connect(w, "jobvision")
+    assert chans("jobvision") == ["mcp", "direct"]                       # token added: MCP first, crawler is backup
     connect(w, "quera")
     assert chans("quera") == ["mcp", "direct"]                           # connected: MCP first, crawler is backup
     connect(w, "quera", prefer="direct")

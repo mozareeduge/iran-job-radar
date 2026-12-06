@@ -531,7 +531,7 @@ def _render(ws, interactive=False, limit=100):
     body += _alert(lang, why, unmatched, bool(shown))
     manual_first = why != "ok"
     if manual_first:
-        body += '<section class="primary" id="primary">' + _manual(p, lang, runner.mcp_sources(ws), primary=True) + _companies(lang) + "</section>"
+        body += '<section class="primary" id="primary">' + _manual(p, lang, runner.auto_sources(ws), primary=True) + _companies(lang) + "</section>"
     body += tips
     if saved or rest or hidden:
         body += '<section id="jobs">' + _filters(lang, saved + rest + hidden)
@@ -547,7 +547,7 @@ def _render(ws, interactive=False, limit=100):
     if cov:
         body += _coverage(lang, cov)
     if not manual_first:
-        body += _manual(p, lang, runner.mcp_sources(ws)) + _companies(lang)
+        body += _manual(p, lang, runner.auto_sources(ws)) + _companies(lang)
     if not interactive:
         body += f'<footer><p class="tip" id="static-note">{F["static"]} <code dir="ltr">python -m jobradar serve</code></p></footer>'
     d = "rtl" if lang == "fa" else "ltr"

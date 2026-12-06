@@ -33,8 +33,8 @@
 
 | منبع | نحوهٔ عملکرد | وضعیت و محدودیت‌ها |
 |---|---|---|
-| [جابینجا (Jobinja)](https://jobinja.ir) | از راه MCP | وقتی توکن MCP را بدهید خوانده می‌شود؛ لینک جست‌وجو در گزارش به‌عنوان مسیر دستی می‌ماند |
-| [جاب‌ویژن (JobVision)](https://jobvision.ir) | از راه MCP | همان‌طور؛ راه‌انداز خزنده برای این سایت وجود ندارد و این یعنی کاری با قوانین آن نمی‌شود |
+| [جابینجا (Jobinja)](https://jobinja.ir) | خودکار (MCP اگر وصل باشد، وگرنه خزندهٔ خود رادار) | بدون توکن هم خوانده می‌شود: صفحهٔ اول نتایج و جزئیات تا ۸ آگهی برای هر عنوان. با توکن MCP، اول MCP و خزنده پشتیبان است. خارج از ایران معمولاً اتصال را می‌بندد؛ لینک جست‌وجو در گزارش مسیر دستی می‌ماند |
+| [جاب‌ویژن (JobVision)](https://jobvision.ir) | خودکار (MCP اگر وصل باشد، وگرنه خزندهٔ خود رادار) | همان‌طور؛ خزنده از همان API که وب‌سایت خودش صدا می‌زند استفاده می‌کند. خارج از ایران معمولاً اتصال را می‌بندد |
 | [ایران‌تلنت (IranTalent)](https://www.irantalent.com) | اول MCP، بعد خزندهٔ داخلی رادار | اگر MCP جواب نداد، خزندهٔ قدیمی رادار خودش ادامه می‌دهد (بدون MCP هم کار می‌کند) |
 | [کوئرا مگنت (Quera)](https://quera.org/magnet/jobs) | اول MCP، بعد خزندهٔ داخلی رادار | همانند بالا؛ تمرکز روی آگهی‌های فنی و نرم‌افزاری |
 | [پونیشا (Ponisha)](https://ponisha.ir) | از راه MCP | پروژه‌های فریلنسری؛ فقط آگهی‌های باز |
@@ -116,8 +116,8 @@ It searches the sources, ranks the results with plain-language explanations, and
 
 | Source | Mode | Notes |
 |---|---|---|
-| [Jobinja](https://jobinja.ir) | Through its MCP server | Read once you connect a token; the pre-filtered search link stays as your manual route |
-| [JobVision](https://jobvision.ir) | Through its MCP server | Same: there is no crawler for it here, so the radar only ever touches the MCP endpoint you configured |
+| [Jobinja](https://jobinja.ir) | Automated: MCP when connected, otherwise the radar's own crawler | Works without a token: first results page and details for up to 8 ads per role. With an MCP token, MCP goes first and the crawler is the backup. Usually refuses connections from outside Iran; the pre-filtered search link stays as your manual route |
+| [JobVision](https://jobvision.ir) | Automated: MCP when connected, otherwise the radar's own crawler | Same; the crawler uses the JSON API the site's own web app calls. Usually refuses connections from outside Iran |
 | [IranTalent](https://www.irantalent.com) | MCP first, own crawler as backup | First 2 result pages per role through MCP; if MCP fails the built-in crawler takes over (and still works with no MCP at all) |
 | [Quera Magnet](https://quera.org/magnet/jobs) | MCP first, own crawler as backup | Primarily software engineering & technical roles |
 | [Ponisha](https://ponisha.ir) | Through its MCP server | Freelance projects; open ones |

@@ -3,7 +3,8 @@ import argparse, sys, json, pathlib, sqlite3, contextlib, re
 from . import profile as P, store, collectors as C, runner, report as RP, links as LK, resume as RS, updater as UP
 from . import mcpsources as M, i18n
 
-PROBES = {"quera": "https://quera.org/magnet/jobs", "irantalent": "https://www.irantalent.com/", "karboom": "https://karboom.io/jobs"}
+PROBES = {"quera": "https://quera.org/magnet/jobs", "irantalent": "https://www.irantalent.com/", "karboom": "https://karboom.io/jobs",
+          "jobinja": "https://jobinja.ir/jobs", "jobvision": "https://jobvision.ir/"}
 
 
 def out(*a): print(*a, flush=True)
@@ -399,14 +400,14 @@ def links_cmd(a):
     try: p = P.load(ws)
     except FileNotFoundError as e: out(str(e)); return 2
     fa = p.get("ui_lang") == "fa"
-    auto = runner.mcp_sources(ws)
+    auto = runner.auto_sources(ws)
     out("جست‌وجوهایی که خودتان در مرورگر باز می‌کنید:" if fa else "Searches to open in your own browser:")
     for m in LK.manual_links(p, auto=auto):
         out(f"  {m['fa'] if fa else m['en']}" + (" *" if m["auto"] else ""))
         for s_ in m["searches"]: out(f"    {s_['role']}: {s_['url']}")
     if auto:
-        out(("  * همین منبع هم با MCP خودکار خوانده می‌شود؛ این لینک‌ها مسیر پشتیبان شماست."
-             if fa else "  * also read automatically through MCP; these links are your manual backup."))
+        out(("  * رادار این منبع را خودکار هم می‌خواند؛ این لینک‌ها مسیر پشتیبان شماست."
+             if fa else "  * the radar also reads this source itself; these links are your manual backup."))
     out("\nصفحهٔ استخدام شرکت‌ها:" if fa else "\nCompany careers pages:")
     for c in LK.companies(): out(f"  {c['name_fa'] if fa else c['name']}: {c['url']}")
     return 0
@@ -707,7 +708,7 @@ def main(argv=None):
     s.set_defaults(f=check_update_cmd)
     s = sp.add_parser("start", help="guided: ask, search, report, open (start here)"); s.add_argument("--lang", choices=["fa", "en"])
     s.add_argument("--delay", type=float, default=1.0); s.add_argument("--no-open", action="store_true"); s.set_defaults(f=start)
-    sp.add_parser("links", help="search links to open yourself (LinkedIn, e-estekhdam, and the sources connected through MCP)").set_defaults(f=links_cmd)
+    sp.add_parser("links", help="search links to open yourself (LinkedIn, e-estekhdam, and backup links for JobVision and Jobinja)").set_defaults(f=links_cmd)
     s = sp.add_parser("mcp", help="connect, inspect or test an MCP source endpoint (jobinja jobvision irantalent quera ponisha)")
     s.add_argument("sources", nargs="?", choices=list(M.SPECS), help="one source (default: all of them)")
     s.add_argument("--token", help="Bearer token for this MCP endpoint (saved in the workspace's mcp.json)")

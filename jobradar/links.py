@@ -1,7 +1,7 @@
 """Search links the person opens in their own browser, and the company careers list.
-The radar does not fetch these directly: LinkedIn needs a login and its terms forbid scraping, and e-estekhdam is
-not machine readable. JobVision and Jobinja are read through MCP when a token is connected (mcpsources.py); these
-links stay as the manual route. Opening a normal search page yourself is ordinary use."""
+LinkedIn needs a login and its terms forbid scraping, and e-estekhdam is not machine readable, so these links are the
+only way to them. JobVision and Jobinja are read by the radar (MCP when connected, its own crawler otherwise); their
+links stay as the manual route when a run shows them blocked. Opening a normal search page yourself is ordinary use."""
 import json, pathlib, urllib.parse as U
 
 Q = U.quote

@@ -564,14 +564,15 @@ def test_coverage_collapsed_when_all_ok_and_open_when_blocked(tmp_path):
     page = RP.render(ws)
     tag = re.search(r'<details class="coverage" id="coverage"[^>]*>', page).group(0)
     assert " open" not in tag
-    assert re.search(r'class="cov-sum">3 sites searched · 120 ads · all ok · 3 not connected<', page)
+    assert re.search(r'class="cov-sum">3 sites searched · 120 ads · all ok · 1 not connected<', page)
     assert '<details class="coverage" id="coverage" open>' in RP.render(blocked_ws(tmp_path / "b", "en"))
 
 
 def test_not_connected_rows_explain_and_give_the_command(tmp_path):
     page = RP.render(blocked_ws(tmp_path, "fa"))
-    assert "توکن رایگان" in page and "https://mcp.cafebazaar.ir/servers/jobvision" in page
-    assert "python -m jobradar mcp jobvision --token TOKEN" in page and "python -m jobradar mcp jobinja --token TOKEN" in page
+    assert "توکن رایگان" in page and "https://mcp.cafebazaar.ir/servers/ponisha" in page
+    assert "python -m jobradar mcp ponisha --token TOKEN" in page
+    assert "mcp jobvision --token TOKEN" not in page and "mcp jobinja --token TOKEN" not in page   # read by the own crawler
     assert "automatically, get a free token at" in RP.render(blocked_ws(tmp_path / "en", "en"))
 
 

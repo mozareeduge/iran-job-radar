@@ -39,6 +39,11 @@ def mcp_sources(ws):
     return set(M.configured(ws))
 
 
+def auto_sources(ws):
+    """Sources the radar reads itself on this setup: its own crawler, or a connected MCP channel."""
+    return mcp_sources(ws) | set(C.UNITS)
+
+
 def check(ws, sources=None):
     """The sources this run will touch; an explicit one must be known and connected.
     Raises ValueError with the exact command that would fix it."""
