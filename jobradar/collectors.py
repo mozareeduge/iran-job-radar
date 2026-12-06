@@ -1,12 +1,12 @@
 """Source adapters for Quera Magnet, IranTalent, Karboom, Jobinja and JobVision: the public search pages and endpoints a browser uses.
 The radar is a personal agent run on the person's own machine: one request at a time, a pause between requests, no login,
 no captcha or block evasion. A refusal (403/429) stops that source for the run and is named in the report.
-Every failure becomes a named Blocked reason, so a run never fails silently."""
+Where a source is also connected through MCP (mcpsources.py), MCP goes first and these adapters are the backup channel.
+Ponisha has no adapter here: it is read through MCP only. Every failure becomes a named Blocked reason, so a run never fails silently."""
 import re, json, html, time, datetime as dt
 from bs4 import BeautifulSoup
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"}
-DISABLED = {}   # source id -> reason, for a source switched off; shown in the report's coverage table
 NEXT = re.compile(r'__NEXT_DATA__[^>]*>(.*?)</script>', re.S)
 LOGIN = re.compile(r'(type=["\']password["\']|name=["\']password["\']|<form[^>]+action=["\'][^"\']*login)', re.I)   # a real login form, not a nav link
 MODES = [("remote", r"(دورکاری|دور\s*کاری|fully\s*remote|remote[- ]first|remote\s*(work|position|role|job)|work\s*from\s*home)"),
@@ -15,8 +15,13 @@ PART = re.compile(r"(part[- ]?time|پاره\s*وقت|پارت\s*تایم)", re.I
 
 
 class Rows(list):
-    """Rows found by one search, plus how many were skipped because they are already stored (still counted as found)."""
+    """Rows found by one search, plus how many were skipped because they are already stored (still counted as found).
+    seen_keys: observation keys of stored ads the search saw but did not return; the runner bumps their last_seen."""
     seen = 0
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.seen_keys = []
 
 
 class Blocked(Exception):
@@ -25,28 +30,100 @@ class Blocked(Exception):
         self.reason = reason
 
 
+RETRY_STATUS = (429, 502, 503, 504)     # worth another try; 401/403/404 and other 4xx never are
+MAX_RETRY_AFTER = 60.0
+
+
+def retry_after(value, now=None):
+    """Seconds to wait from a Retry-After header (delta-seconds or an HTTP date), capped at 60; None if unusable."""
+    if value is None:
+        return None
+    v = str(value).strip()
+    try:
+        secs = float(v)
+    except ValueError:
+        try:
+            from email.utils import parsedate_to_datetime
+            when = parsedate_to_datetime(v)
+        except (TypeError, ValueError, IndexError):
+            return None
+        if when is None:
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=dt.timezone.utc)
+        secs = (when - (now or dt.datetime.now(dt.timezone.utc))).total_seconds()
+    return min(max(secs, 0.0), MAX_RETRY_AFTER)
+
+
 class Http:
-    """Polite requests wrapper: one request at a time, delay between calls. System proxy ignored unless JOBRADAR_USE_PROXY=1."""
-    def __init__(self, delay=1.0, timeout=25):
-        import requests, os
-        self.s = requests.Session()
-        self.s.headers.update(UA)
-        self.s.trust_env = os.environ.get("JOBRADAR_USE_PROXY") == "1"
+    """Polite requests wrapper: one request at a time, delay between calls. System proxy ignored unless JOBRADAR_USE_PROXY=1.
+    Transient failures (connection error / timeout, HTTP 429/502/503/504) are retried up to `retries` times, waiting
+    what Retry-After asks (capped at 60 s) or else an exponential backoff with jitter. 401/403/404 are never retried.
+    After the last try the final response is returned (or the error raised), so collectors.call() names it as before.
+    `sleep`, `clock` and `rand` are injectable so tests run instantly."""
+    def __init__(self, delay=1.0, timeout=25, retries=2, backoff=1.5, session=None, sleep=None, clock=None, rand=None):
+        import os, random
+        if session is None:
+            import requests
+            session = requests.Session()
+            session.headers.update(UA)
+            session.trust_env = os.environ.get("JOBRADAR_USE_PROXY") == "1"
+        self.s = session
         self.delay, self.timeout, self._last = delay, timeout, 0.0
+        self.retries, self.backoff = max(0, int(retries)), backoff
+        self.sleep, self.clock, self.rand = sleep or time.sleep, clock or time.time, rand or random.random
 
     def _wait(self):
-        w = self.delay - (time.time() - self._last)
+        w = self.delay - (self.clock() - self._last)
         if w > 0:
-            time.sleep(w)
-        self._last = time.time()
+            self.sleep(w)
+        self._last = self.clock()
+
+    def _pause(self, attempt, resp=None):
+        """How long to wait before retry number `attempt` (1-based)."""
+        if resp is not None:
+            ra = retry_after((getattr(resp, "headers", None) or {}).get("Retry-After"))
+            if ra is not None:
+                return ra
+        return min(self.backoff * (2 ** (attempt - 1)) * (0.5 + self.rand()), MAX_RETRY_AFTER)
+
+    def _send(self, method, url, **kw):
+        attempt = 0
+        while True:
+            self._wait()
+            try:
+                r = getattr(self.s, method)(url, timeout=self.timeout, **kw)
+            except Exception as e:
+                if attempt >= self.retries or not _transient(e):
+                    raise
+                attempt += 1
+                self.sleep(self._pause(attempt))
+                continue
+            if r.status_code in RETRY_STATUS and attempt < self.retries:
+                attempt += 1
+                self.sleep(self._pause(attempt, r))
+                continue
+            return r
 
     def get(self, url, **kw):
-        self._wait()
-        return self.s.get(url, timeout=self.timeout, **kw)
+        return self._send("get", url, **kw)
 
     def post(self, url, **kw):
-        self._wait()
-        return self.s.post(url, timeout=self.timeout, **kw)
+        return self._send("post", url, **kw)
+
+
+def _transient(e):
+    """Connection errors and timeouts are worth a retry; a malformed request or URL is not."""
+    try:
+        import requests
+        if isinstance(e, (requests.exceptions.InvalidURL, requests.exceptions.MissingSchema,
+                          requests.exceptions.InvalidSchema, requests.exceptions.InvalidHeader)):
+            return False
+        if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+            return True
+    except ImportError:
+        pass
+    return isinstance(e, (ConnectionError, TimeoutError, OSError))
 
 
 def clean(h):
@@ -173,6 +250,8 @@ def karboom_unit(http, kw, pages=1, details=8, known=()):
             break
         links += [u for u in found if u not in links]
     rows = Rows()
+    # every stored ad the list pages show was observed, even the ones past the detail budget
+    rows.seen_keys = [k for k in (f"Karboom:kb-{u.split('/')[4]}" for u in links) if k in known]
     for u in links[:max(details, 0)]:
         sid = "kb-" + u.split("/")[4]
         if f"Karboom:{sid}" in known:
@@ -263,9 +342,10 @@ def jobinja_unit(http, kw, pages=1, details=8, known=()):
             break
     rows, fetched = Rows(), 0
     for code, f in found.items():
-        sid = f"jj-{code}"
+        sid = code                      # same id as the MCP channel writes, so both channels land on one row
         if f"Jobinja:{sid}" in known:
             rows.seen += 1
+            rows.seen_keys.append(f"Jobinja:{sid}")
             continue
         row = norm_row(source="Jobinja", source_id=sid, url=f["url"], title=f["title"], company=f.get("company", ""),
                        location=f.get("location", ""), employment=f.get("employment", ""))
@@ -344,9 +424,10 @@ def jobvision_unit(http, kw, pages=1, details=8, known=()):
         jid = j.get("id")
         if not jid:
             continue
-        sid = f"jv-{jid}"
+        sid = str(jid)                  # same id as the MCP channel writes, so both channels land on one row
         if f"JobVision:{sid}" in known:
             rows.seen += 1
+            rows.seen_keys.append(f"JobVision:{sid}")
             continue
         loc = j.get("location") or {}
         city = _first(_jv_text(_g(loc, "city")), _jv_text(_g(loc, "province")), _jv_text(loc) if not isinstance(loc, dict) else "")
@@ -382,4 +463,7 @@ def jobvision_unit(http, kw, pages=1, details=8, known=()):
 
 
 UNITS = {"quera": quera_unit, "irantalent": irantalent_unit, "karboom": karboom_unit, "jobinja": jobinja_unit, "jobvision": jobvision_unit}
-NAMES = {"quera": "Quera Magnet", "irantalent": "IranTalent", "karboom": "Karboom", "jobinja": "Jobinja", "jobvision": "JobVision"}
+# every source the radar knows, in run order; each one runs through its best connected channel (mcpsources first)
+ORDER = ["jobinja", "jobvision", "irantalent", "quera", "ponisha", "karboom"]
+NAMES = {"jobinja": "Jobinja", "jobvision": "JobVision", "irantalent": "IranTalent", "quera": "Quera Magnet",
+         "ponisha": "Ponisha", "karboom": "Karboom"}

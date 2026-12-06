@@ -1,4 +1,4 @@
-import json, threading, urllib.request, pathlib, sqlite3, sys
+import json, threading, urllib.request, pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import pytest
 from jobradar import profile as P, store, runner, rank as R, report as RP, collectors as C, cli
@@ -235,15 +235,15 @@ def test_unknown_source_refused(tmp_path):
 def test_jobinja_list_and_detail():
     http = FakeHttp(ok_handler)
     rows = C.jobinja_unit(http, "qa engineer", details=1)
-    assert [r["source_id"] for r in rows] == ["jj-Ab10", "jj-Ab11"]
+    assert [r["source_id"] for r in rows] == ["Ab10", "Ab11"]          # same ids as the MCP channel
     a, b = rows
     assert a["url"] == "https://jobinja.ir/companies/acme/jobs/Ab10/qa-engineer"      # tracking query dropped
     assert a["company"] == "Acme" and a["location"] == "تهران" and a["salary"] == "توافقی" and a["posted_at"] == "2026-11-01"
     assert "automated testing" in a["jd"] and a["live"] is True
     assert b["company"] == "شرکت آکمه" and b["location"] == "تهران ، تهران" and b["jd"] == ""   # list-only row past the detail limit
     assert http.calls[0][2] == {"filters[keywords][0]": "qa engineer", "page": 1}
-    again = C.jobinja_unit(FakeHttp(ok_handler), "qa engineer", known={"Jobinja:jj-Ab10"})
-    assert [r["source_id"] for r in again] == ["jj-Ab11"] and again.seen == 1        # stored rows are not re-read or blanked
+    again = C.jobinja_unit(FakeHttp(ok_handler), "qa engineer", known={"Jobinja:Ab10"})
+    assert [r["source_id"] for r in again] == ["Ab11"] and again.seen == 1 and again.seen_keys == ["Jobinja:Ab10"]        # stored rows are not re-read or blanked
 
 
 def test_jobinja_expired_detail_marked_closed():
@@ -256,7 +256,7 @@ def test_jobvision_list_and_detail():
     http = FakeHttp(ok_handler)
     rows = C.jobvision_unit(http, "qa engineer")
     r = rows[0]
-    assert r["source"] == "JobVision" and r["url"] == f"https://jobvision.ir/jobs/{r['source_id'][3:]}"
+    assert r["source"] == "JobVision" and r["url"] == f"https://jobvision.ir/jobs/{r['source_id']}"
     assert r["company"] == "آکمه" and r["location"] == "تهران" and r["employment"] == "تمام وقت" and r["salary"] == "توافقی"
     assert r["posted_at"] == "2026-11-05" and "test plans" in r["jd"] and "selenium" in r["jd"]
     assert http.calls[0][0] == "post" and http.calls[0][2]["keyword"] == "qa engineer"

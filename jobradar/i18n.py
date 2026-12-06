@@ -16,8 +16,11 @@ T = {
         "static": "این گزارش ثابت است. برای نشان‌کردن، پنهان‌کردن یا یادداشت: <code dir=\"ltr\">python -m jobradar serve</code>",
         "save": "نشان کن", "hide": "پنهان کن", "clear": "پاک کن", "note": "یادداشت", "note_ph": "یادداشت شما (فقط روی همین کامپیوتر می‌ماند)",
         "also_on": "نسخه‌های دیگر همین آگهی:", "never": "هرگز", "save_failed": "ذخیره نشد",
-        "manual": "همین جست‌وجوها در مرورگر خودتان",
-        "manual_why": "لینکدین و ای‌استخدام را رادار نمی‌خواند (لینکدین ورود به حساب می‌خواهد). جاب‌ویژن و جابینجا را رادار می‌خواند؛ لینک‌هایشان اینجا هم هست برای وقتی که آن منبع در جدول بالا مسدود نشان داده شده است. لینک‌ها همان جست‌وجو را با عنوان‌های شما در مرورگر خودتان باز می‌کنند.",
+        "manual": "این‌ها را خودتان باز کنید (مسیر دستی رادار)",
+        "manual_why": "لینکدین ورود به حساب می‌خواهد و ای‌استخدام را رادار نمی‌خواند. لینک‌های زیر همان جست‌وجو را با عنوان‌های شما در مرورگر خودتان باز می‌کنند.",
+        "manual_why_auto": "رادار بعضی از این منابع را خودش هم می‌خواند (جدول بالای صفحه)؛ برای آن‌ها این لینک‌ها مسیر پشتیبان شماست، مثلاً وقتی منبعی مسدود نشان داده شده است. هر لینک همان جست‌وجو را با عنوان‌های شما در مرورگرتان باز می‌کند.",
+        "auto_tag": " (رادار خودکار هم می‌خواند)",
+        "not_connected": "متصل نیست (بدون توکن MCP)",
         "companies": "صفحهٔ استخدام شرکت‌ها",
         "companies_why": "این صفحه‌ها در تاریخ بررسی باز می‌شدند. رادار آن‌ها را نمی‌خواند؛ برای سر زدن دستی است. فهرست در <code dir=\"ltr\">jobradar/data/companies.json</code> است و می‌توانید شرکت اضافه کنید.",
         "checked": "بررسی‌شده در",
@@ -44,8 +47,11 @@ T = {
         "static": "Static report. To save, hide or add notes: <code>python -m jobradar serve</code> (or <code>jobradar mark KEY saved|hidden</code>).",
         "save": "Save", "hide": "Hide", "clear": "Clear", "note": "Note", "note_ph": "your note (stays on this computer)",
         "also_on": "other copies:", "never": "never", "save_failed": "save failed",
-        "manual": "The same searches in your own browser",
-        "manual_why": "The radar does not read LinkedIn (it needs a login) or e-estekhdam. It does read JobVision and Jobinja; their links are here too for when the coverage table shows that source as blocked. These links open the same search, with your titles, in your own browser.",
+        "manual": "Open these yourself (the radar's manual route)",
+        "manual_why": "LinkedIn needs a login and the radar does not read e-estekhdam. These links open the same search, with your titles, in your own browser.",
+        "manual_why_auto": "The radar also reads some of these itself (the table above); for those, these links are your manual backup, for example when a source shows as blocked. Each link opens the same search, with your titles, in your own browser.",
+        "auto_tag": " (also read automatically)",
+        "not_connected": "not connected (no MCP token)",
         "companies": "Company careers pages",
         "companies_why": "These pages opened on the check date. The radar does not read them; they are for visiting by hand. The list is <code>jobradar/data/companies.json</code>; add your own.",
         "checked": "checked",
@@ -64,11 +70,17 @@ CLI = {
         "next": "قدم بعد", "ready": "پوشهٔ کار آماده شد", "profile_saved": "پروفایل ذخیره شد",
         "report_written": "گزارش ساخته شد", "open_it": "این فایل را در مرورگر باز کنید",
         "serving": "باز کنید: http://127.0.0.1:{port}/  (برای توقف Ctrl+C؛ فقط روی همین کامپیوتر)",
+        "new_head": "آگهی‌های تازه از آخرین جست‌وجو ({when}): {n} مورد",
+        "new_none": "از آخرین جست‌وجو ({when}) آگهی تازه‌ای با عنوان‌های شما پیدا نشد.",
+        "new_no_run": "هنوز جست‌وجویی تمام نشده. قدم بعد: python -m jobradar run",
     },
     "en": {
         "next": "Next step", "ready": "workspace ready", "profile_saved": "profile saved",
         "report_written": "report written", "open_it": "open this file in your browser",
         "serving": "serving http://127.0.0.1:{port}/  (Ctrl+C to stop; localhost only)",
+        "new_head": "New since the last run ({when}): {n} jobs",
+        "new_none": "No new jobs matching your roles since the last run ({when}).",
+        "new_no_run": "No finished run yet. Next step: python -m jobradar run",
     },
 }
 
@@ -80,6 +92,14 @@ REASON_FA = {
     "network error": "اتصال برقرار نشد (اینترنت، فیلتر یا قطعی سایت)",
     "unexpected page format": "شکل صفحه عوض شده؛ احتمالاً نیاز به به‌روزرسانی رادار",
     "source down": "سایت در دسترس نبود",
+    "mcp 401": "توکن MCP گم یا خراب است (توکن را درست کنید)",
+    "mcp 403": "سرور MCP دسترسی را بست",
+    "mcp 404": "آدرس سرور MCP پیدا نشد",
+    "mcp 429": "سرور MCP زیادی درخواست گرفت؛ کمی بعد دوباره",
+    "mcp http": "سرور MCP جواب نداد",
+    "MCP server published no tools": "سرور MCP هیچ ابزاری اعلام نکرد",
+    "MCP server has no job-search tool": "سرور MCP ابزار جست‌وجوی شغل ندارد",
+    "unexpected MCP result shape": "شکل جواب MCP را نشناختیم (نسخه رادار را به‌روز کنید)",
 }
 
 
@@ -106,6 +126,39 @@ FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 def num(lang, n):
     s = str(n)
     return s.translate(FA_DIGITS) if lang == "fa" else s
+
+
+# Typed input: Persian (۰-۹) and Arabic-Indic (٠-٩) digits read as ASCII; «،» «؛» ";" separate like ",".
+ASCII_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+EDGE = " \t\r\n‌‍‎‏﻿"     # spaces, ZWNJ/ZWJ, direction marks, BOM
+
+
+def digits(s):
+    """'۱۲' / '١٢' -> '12'. Everything else is left as typed."""
+    return str(s or "").translate(ASCII_DIGITS)
+
+
+def clean(s):
+    """Trim spaces and stray half-spaces (ZWNJ) or direction marks at the edges; inner ones are kept («نرم‌افزار»)."""
+    return str(s or "").strip(EDGE)
+
+
+def dedupe(items):
+    """Drop repeats case-insensitively, keeping the first spelling and the order."""
+    seen, out = set(), []
+    for x in items:
+        k = clean(x).casefold()
+        if k and k not in seen:
+            seen.add(k); out.append(clean(x))
+    return out
+
+
+def split_list(s):
+    """'کنترل کیفیت، QA engineer؛ tester' -> ['کنترل کیفیت', 'QA engineer', 'tester'] (trimmed, deduplicated)."""
+    s = str(s or "")
+    for sep in ("،", "؛", ";"):
+        s = s.replace(sep, ",")
+    return dedupe(s.split(","))
 
 
 def when(iso_str):

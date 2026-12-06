@@ -1,6 +1,7 @@
 """Search links the person opens in their own browser, and the company careers list.
-LinkedIn needs a login and e-estekhdam is not read yet, so these links are the only way to them. JobVision and Jobinja
-are read by the radar; their links stay here as a fallback when a run shows them as blocked (for example outside Iran)."""
+LinkedIn needs a login and its terms forbid scraping, and e-estekhdam is not machine readable, so these links are the
+only way to them. JobVision and Jobinja are read by the radar (MCP when connected, its own crawler otherwise); their
+links stay as the manual route when a run shows them blocked. Opening a normal search page yourself is ordinary use."""
 import json, pathlib, urllib.parse as U
 
 Q = U.quote
@@ -14,9 +15,12 @@ MANUAL = [
 ]
 
 
-def manual_links(profile, limit_roles=4):
+def manual_links(profile, limit_roles=4, auto=()):
+    """The links a person opens in their own browser. `auto` names the ones that are also read through MCP,
+    so the report can say which is the main route instead of calling them all 'not automated'."""
     roles = [r.strip() for r in profile.get("target_roles", []) if r.strip()][:limit_roles]
-    return [{"id": i, "fa": fa, "en": en, "searches": [{"role": r, "url": f(r)} for r in roles]} for i, fa, en, f in MANUAL]
+    return [{"id": i, "fa": fa, "en": en, "auto": i in set(auto),
+             "searches": [{"role": r, "url": f(r)} for r in roles]} for i, fa, en, f in MANUAL]
 
 
 def companies():
