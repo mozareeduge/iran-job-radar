@@ -1,5 +1,5 @@
 """Neutral profile: what the person wants. No personal scoring is built in; everything that ranks comes from here."""
-import json, pathlib, os
+import json, pathlib, os, re
 
 SCHEMA = "jobradar-profile/1"
 TEMPLATE = {"schema": SCHEMA, "name": "", "ui_lang": "fa", "target_roles": [], "seniority": "mid", "locations": [],
@@ -72,6 +72,37 @@ def problems(p):
     return out
 
 
+# A role that is only one of these words matches nearly every ad (and ranks nothing usefully).
+GENERIC_ROLES = {"developer", "engineer", "manager", "expert", "specialist", "software", "programmer", "consultant",
+                 "employee", "staff", "assistant", "senior", "junior", "lead", "it", "job", "work",
+                 "کارشناس", "مهندس", "مدیر", "کارمند", "متخصص", "برنامه نویس", "توسعه دهنده", "نیرو", "کار", "استخدام"}
+
+
+def _norm(s):
+    return " ".join(str(s or "").replace("‌", " ").replace("ي", "ی").replace("ك", "ک").lower().split())
+
+
+def _inside(word, role):
+    """Would the exclude rule (title contains word) fire on a title that is exactly this role?"""
+    w, r = _norm(word), _norm(role)
+    if not w:
+        return False
+    if re.fullmatch(r"[a-z0-9 +#./-]+", w):
+        return re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", r) is not None
+    return w in r
+
+
+def reconcile(p):
+    """Fix contradictions in place and say what changed. Returns [(id, english, persian)].
+    remote_only with remote_ok false cannot both hold: wanting only remote work means remote is OK."""
+    out = []
+    if p.get("remote_only") and not p.get("remote_ok"):
+        p["remote_ok"] = True
+        out.append(("remote_fixed", "You asked for remote-only jobs, so remote is now marked OK too. To accept on-site jobs instead: python -m jobradar prefs --remote-only no",
+                    "فقط دورکاری خواسته بودید، پس «دورکاری قبول است» هم روشن شد. اگر کار حضوری هم می‌خواهید: python -m jobradar prefs --remote-only no"))
+    return out
+
+
 def tips(p):
     """Advice that improves results; never blocks a run. Returns (id, english, persian)."""
     roles = [r for r in p["target_roles"] if r.strip()]
@@ -87,6 +118,16 @@ def tips(p):
     if len(roles) > 8:
         out.append(("many", "More than 8 titles makes runs slow (each title is one search per site).",
                     "بیش از ۸ عنوان اجرا را کند می‌کند، چون هر عنوان در هر سایت یک جست‌وجوی جداست."))
+    generic = [r for r in roles if _norm(r) in GENERIC_ROLES]
+    if generic:
+        g = ", ".join(generic)
+        out.append(("generic_role", f"\"{g}\" alone is too general: it matches almost any ad. Say what kind, e.g. \"python developer\" or «کارشناس کنترل کیفیت».",
+                    f"«{g}» به‌تنهایی خیلی کلی است و تقریباً با هر آگهی جور می‌شود. نوعش را بنویسید، مثلاً «کارشناس کنترل کیفیت» یا python developer."))
+    clash = [(w, r) for w in (p.get("exclude_words") or []) for r in roles if _inside(w, r)]
+    if clash:
+        w, r = clash[0]
+        out.append(("exclude_in_role", f"Excluded word \"{w}\" is part of your role \"{r}\", so the jobs you want would be hidden. Remove it: python -m jobradar prefs --unexclude \"{w}\"",
+                    f"کلمهٔ کنارگذاشته‌شدهٔ «{w}» داخل عنوان «{r}» هم هست، پس همان آگهی‌هایی که می‌خواهید پنهان می‌شوند. برداشتن: python -m jobradar prefs --unexclude \"{w}\""))
     if not p.get("resume_skills") and not p.get("resume_path"):
         out.append(("resume_tip", "Optionally add your resume or LinkedIn to match your specific skills: python -m jobradar resume <file.txt>",
                     "می‌توانید رزومه یا لینکدین خود را اضافه کنید تا مهارت‌هایتان با متن آگهی سنجیده شود: python -m jobradar resume <file.txt>"))

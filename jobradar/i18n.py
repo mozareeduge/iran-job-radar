@@ -70,11 +70,17 @@ CLI = {
         "next": "قدم بعد", "ready": "پوشهٔ کار آماده شد", "profile_saved": "پروفایل ذخیره شد",
         "report_written": "گزارش ساخته شد", "open_it": "این فایل را در مرورگر باز کنید",
         "serving": "باز کنید: http://127.0.0.1:{port}/  (برای توقف Ctrl+C؛ فقط روی همین کامپیوتر)",
+        "new_head": "آگهی‌های تازه از آخرین جست‌وجو ({when}): {n} مورد",
+        "new_none": "از آخرین جست‌وجو ({when}) آگهی تازه‌ای با عنوان‌های شما پیدا نشد.",
+        "new_no_run": "هنوز جست‌وجویی تمام نشده. قدم بعد: python -m jobradar run",
     },
     "en": {
         "next": "Next step", "ready": "workspace ready", "profile_saved": "profile saved",
         "report_written": "report written", "open_it": "open this file in your browser",
         "serving": "serving http://127.0.0.1:{port}/  (Ctrl+C to stop; localhost only)",
+        "new_head": "New since the last run ({when}): {n} jobs",
+        "new_none": "No new jobs matching your roles since the last run ({when}).",
+        "new_no_run": "No finished run yet. Next step: python -m jobradar run",
     },
 }
 
@@ -120,6 +126,39 @@ FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 def num(lang, n):
     s = str(n)
     return s.translate(FA_DIGITS) if lang == "fa" else s
+
+
+# Typed input: Persian (۰-۹) and Arabic-Indic (٠-٩) digits read as ASCII; «،» «؛» ";" separate like ",".
+ASCII_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+EDGE = " \t\r\n‌‍‎‏﻿"     # spaces, ZWNJ/ZWJ, direction marks, BOM
+
+
+def digits(s):
+    """'۱۲' / '١٢' -> '12'. Everything else is left as typed."""
+    return str(s or "").translate(ASCII_DIGITS)
+
+
+def clean(s):
+    """Trim spaces and stray half-spaces (ZWNJ) or direction marks at the edges; inner ones are kept («نرم‌افزار»)."""
+    return str(s or "").strip(EDGE)
+
+
+def dedupe(items):
+    """Drop repeats case-insensitively, keeping the first spelling and the order."""
+    seen, out = set(), []
+    for x in items:
+        k = clean(x).casefold()
+        if k and k not in seen:
+            seen.add(k); out.append(clean(x))
+    return out
+
+
+def split_list(s):
+    """'کنترل کیفیت، QA engineer؛ tester' -> ['کنترل کیفیت', 'QA engineer', 'tester'] (trimmed, deduplicated)."""
+    s = str(s or "")
+    for sep in ("،", "؛", ";"):
+        s = s.replace(sep, ",")
+    return dedupe(s.split(","))
 
 
 def when(iso_str):

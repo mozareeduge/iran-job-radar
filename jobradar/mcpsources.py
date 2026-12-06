@@ -11,9 +11,9 @@ Environment fallback: JOBRADAR_MCP_TOKEN_<SOURCE> and JOBRADAR_MCP_URL_<SOURCE>.
 Every tool is discovered from tools/list at run time, so a server that renames or reorders its tools still works;
 SPECS only pins the names this radar knows, plus the few rules turning one result card into a row (units, date
 shape, id prefix). Id prefix and label equal what the own-crawler writes, so a job found by both routes is ONE row."""
-import json, os, re, pathlib, datetime as dt
+import json, os, re, pathlib, tempfile, datetime as dt
 from . import collectors as C
-from .mcpclient import Client
+from .mcpclient import Client, mask  # noqa: F401  (mask is re-exported for callers)
 
 DEFAULT_URL = "https://mcp.cafebazaar.ir/mcp/{source}"     # the Bazaar MCP Hub routes
 GENERIC_LIST = ("jobs", "projects", "results", "items", "ads", "rows", "list", "data")
@@ -98,10 +98,41 @@ def load(ws):
 
 
 def save(ws, cfg):
+    """Write mcp.json atomically (temp file in the same folder + os.replace) and private: mode 0600 on POSIX,
+    because it holds bearer tokens. On Windows chmod only toggles read-only, so the file just inherits the
+    folder's ACL (the user's profile)."""
     f = path(ws)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    data = json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
+    fd, tmp = tempfile.mkstemp(prefix=".mcp-", suffix=".tmp", dir=str(f.parent))   # mkstemp creates it 0600
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        _private(tmp)
+        os.replace(tmp, f)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    _private(f)
     return f
+
+
+def _private(p):
+    if os.name != "nt":
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
+
+
+def today():
+    """Today's date; one seam so tests can pin the clock."""
+    return dt.date.today()
 
 
 def endpoint(source, cfg=None, ws=None):
@@ -312,15 +343,15 @@ def date_of(v, days=False):
             return ""
     if isinstance(v, (int, float)) and v > 0:
         v = int(v)
-        return (dt.date.today() - dt.timedelta(days=v)).isoformat() if days else ""
+        return (today() - dt.timedelta(days=v)).isoformat() if days else ""
     s = str(v).strip()
     if days:
         if re.fullmatch(r"\d{1,4}", s):
-            return (dt.date.today() - dt.timedelta(days=int(s))).isoformat()
+            return (today() - dt.timedelta(days=int(s))).isoformat()
         if "پیش" in s or re.search(r"\bago\b", s, re.I):
             d = rel_days(s)
             if d is not None:
-                return (dt.date.today() - dt.timedelta(days=d)).isoformat()
+                return (today() - dt.timedelta(days=d)).isoformat()
     m = re.search(r"(\d{4})-(\d{2})-(\d{2})", s)
     if m and 2000 <= int(m.group(1)) <= 2100:
         return m.group(0)
@@ -409,7 +440,7 @@ def normalize(source, item, detail=None):
         for k in ("expires", "expires_at", "valid_through", "bidding_ends", "expired_at", "deadline"):
             ex = date_of(d.get(k))
             if ex:
-                live = ex >= dt.date.today().isoformat()
+                live = ex >= today().isoformat()
                 break
         if live is None:                                   # some cards count the days left instead of a flag
             dl = pick(d, "days_left", "daysLeftUntil")
