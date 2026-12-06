@@ -4,7 +4,7 @@ All matching runs on text passed through `textnorm.normalize` (Persian/Arabic le
 half-spaces and digits normalized), with word boundaries that work for Persian as well as English.
 """
 import re, json, pathlib, functools, datetime as dt
-from .textnorm import normalize, phrase, bounded, WORD, FA
+from .textnorm import normalize, phrase, bounded, has_fa, WORD, FA
 from . import resume as RS
 
 GENERIC = {"software", "engineer", "developer", "manager", "expert", "specialist", "senior", "junior", "lead", "کارشناس", "مهندس", "مدیر"}
@@ -167,6 +167,190 @@ def location_match(p_locations, r):
     return False
 
 
+# ---- roles: acronyms and synonym families ----
+# Short job acronyms that count as a real word of a role although they have fewer than 3 letters (or are
+# otherwise easy to miss). Matched case-insensitively as whole words, so "UI/UX" has both "ui" and "ux" but
+# "Aqa" has no "qa". "it" is the one exception: it is also an English word, so only an upper-case "IT" in the
+# original title counts.
+ACRONYMS = {"qa", "qc", "ui", "ux", "hr", "bi", "pm", "it", "seo", "sem", "ml", "ai", "erp", "crm", "ios", "sre", "dba",
+            "hse", "plc", "bim"}
+# Words that say "this is a job" next to an acronym: "QA Automation Lead", "HR Specialist", «کارشناس BI».
+JOB_WORDS = (GENERIC - {"senior", "junior", "software"}) | {
+    "automation", "tester", "test", "testing", "analyst", "designer", "officer", "consultant", "coordinator",
+    "administrator", "admin", "support", "executive", "generalist", "assistant", "head", "architect", "technician",
+    "researcher", "programmer", "team", "کارمند", "مسئول", "متخصص", "تکنسین", "سرپرست", "طراح", "تحلیلگر", "برنامه"}
+_LEVEL_WORDS = {"senior", "junior", "mid", "sr", "jr", "lead", "intern", "ارشد", "جونیور", "سنیور", "میانی", "کارآموز"}
+_IT_UPPER = re.compile(r"(?<![A-Za-z0-9])IT(?![A-Za-z0-9])")
+
+ROLE_SCORES = {"direct": 40, "synonym": 32, "all_words": 28, "synonym_words": 24, "acronym": 24, "shared": 12, "jd": 8}
+
+
+def _key(s):
+    """Identity of a title: normalized, and the optional space between two Persian words removed
+    («تحلیل‌گر داده» == «تحلیلگر داده»)."""
+    return re.sub(f"(?<=[{FA}]) (?=[{FA}])", "", normalize(s))
+
+
+@functools.lru_cache(maxsize=1)
+def _roles():
+    """(families: id -> display titles, key -> family id, matchable [(normalized title, family id)])."""
+    d = json.loads(_data("roles.json"))
+    fams, by_key, match = {}, {}, []
+    for f in d["families"]:
+        titles, seen = [], set()
+        for t in f.get("en", []) + f.get("fa", []) + f.get("lookup_only", []):
+            k = _key(t)
+            if k and k not in seen:
+                seen.add(k)
+                titles.append(t)
+                by_key.setdefault(k, f["id"])
+        lookup_only = {_key(t) for t in f.get("lookup_only", [])}
+        fams[f["id"]] = titles
+        # (normalized title, family, its first word: a cheap substring pre-check before the regex)
+        match += [(normalize(t), f["id"], normalize(t).split(" ")[0]) for t in titles if _key(t) not in lookup_only]
+    return fams, by_key, tuple(match)
+
+
+@functools.lru_cache(maxsize=None)
+def _family_titles(fam):
+    """Matchable titles of one family: (title, first word, its words, its non-generic words)."""
+    out = []
+    for t, f, first in _roles()[2]:
+        if f == fam:
+            words = [x for x in t.split(" ") if len(x) >= 2]
+            out.append((t, first, frozenset(words), tuple(x for x in words if x not in GENERIC)))
+    return tuple(out)
+
+
+def role_family(role):
+    """Id of the role family a role belongs to (data/roles.json), or None. Level words and, failing that,
+    generic words are ignored: "Senior Data Analyst" -> data_analyst, «کارشناس فروش» -> sales."""
+    return _family_of(normalize(role))
+
+
+def _role_keys(role):
+    """The role's key, then without level words, then also without generic words."""
+    words = normalize(role).split(" ")
+    return [_key(" ".join(c)) for c in (words, [w for w in words if w not in _LEVEL_WORDS],
+                                        [w for w in words if w not in _LEVEL_WORDS and w not in GENERIC])]
+
+
+@functools.lru_cache(maxsize=1024)
+def _family_of(role):
+    by_key = _roles()[1]
+    return next((by_key[k] for k in _role_keys(role) if k and k in by_key), None)
+
+
+def role_synonyms(role):
+    """Other titles for the same job (Persian and English), the role itself excluded, deduplicated after
+    normalization. Titles in the other script come first: "QA engineer" -> ["کنترل کیفیت", "تست نرم‌افزار", ...]."""
+    fam = role_family(role)
+    if not fam:
+        return []
+    own, fa_role = set(_role_keys(role)), has_fa(role)
+    out = [t for t in _roles()[0][fam] if _key(t) not in own]
+    return [t for t in out if has_fa(t) != fa_role] + [t for t in out if has_fa(t) == fa_role]
+
+
+def _word_in(x, title, raw_title):
+    """Whole-word x (normalized) in the normalized title."""
+    if x == "it":
+        return bool(_IT_UPPER.search(raw_title or ""))
+    return x in title and bool(term_re(x).search(title))
+
+
+def _span(x, title, raw_title):
+    """(start, end, length of the term itself) of x (normalized) in the normalized title, or None. The span can be
+    longer than the term when a Persian suffix is attached («بازاریاب» found as «بازاریابی»)."""
+    if x == "it":
+        if not _IT_UPPER.search(raw_title or ""):
+            return None
+        m = re.search(bounded("it"), title)
+    else:
+        m = term_re(x).search(title) if x.split(" ")[0] in title else None
+    return (m.start(), m.end(), len(x)) if m else None
+
+
+@functools.lru_cache(maxsize=2048)
+def _jobs_in(title):
+    """Every family title found in a normalized ad title: ((title, family, start, end), ...)."""
+    out = []
+    for t, f, first in _roles()[2]:
+        if first in title:
+            out += [(t, f, m.start(), m.end()) for m in term_re(t).finditer(title)]
+    return tuple(out)
+
+
+def _other_job(title, spans, fam):
+    """A title of ANOTHER family that claims these words of the ad title: it overlaps one of `spans` and reaches
+    beyond it or is longer than the matched term. In «پشتیبانی فروش» the word «فروش» belongs to customer support, in
+    "Penetration Tester" the word "tester" to security. Returns that title or None."""
+    for t, f, s, e in _jobs_in(title):
+        if f != fam:
+            for a, b, n in spans:
+                if s < b and a < e and (s < a or e > b or len(t) > n):
+                    return t
+    return None
+
+
+def _role_points(role, title, raw_title, jd):
+    """Best (points, reason_en, reason_fa) for one target role, or None. Tiers, best first:
+    the role itself in the title (40), a synonym from its family (32), all of the role's words (28), all words
+    of a synonym (24), the role's acronym next to a job word (24), one significant word in common (12),
+    the role in the description (8). A match that another job's longer title claims drops to 12 (direct) or
+    is ignored (synonym)."""
+    toks = [x for x in role.split(" ") if len(x) >= 2]
+    core = [x for x in toks if x not in GENERIC]
+    if len(toks) == 1 and not core:                       # «مهندس», "engineer", "manager" alone: not a job title
+        return None
+    fam = role_family(role)
+    cands = []
+
+    def other(spans):
+        return _other_job(title, [s for s in spans if s], fam)
+
+    def shared(t):
+        return (ROLE_SCORES["shared"], f'title shares a word with "{role}" but reads as another job ("{t}")',
+                f"عنوان یک کلمه با «{role}» مشترک دارد ولی شغل دیگری است («{t}»)")
+
+    single = len(toks) == 1 and toks[0] in ACRONYMS
+    direct = _span(toks[0] if single else role, title, raw_title)
+    if direct:
+        t = other([direct])
+        cands.append(shared(t) if t else (ROLE_SCORES["direct"], f'title matches "{role}"', f"عنوان با «{role}» یکی است"))
+    if core and all(_word_in(x, title, raw_title) for x in toks):
+        t = other([_span(x, title, raw_title) for x in core])
+        cands.append(shared(t) if t else (ROLE_SCORES["all_words"], f'title has all words of "{role}"',
+                                          f"همهٔ کلمه‌های «{role}» در عنوان هست"))
+    if fam:
+        own = set(toks)
+        found = {t: (s, e) for t, f, s, e in reversed(_jobs_in(title)) if f == fam}     # first occurrence wins
+        for syn, first, stoks, score in _family_titles(fam):
+            if not stoks or stoks <= own:                 # the role's own words are scored by the tiers above
+                continue
+            if syn in found:
+                if not other([found[syn] + (len(syn),)]):
+                    cands.append((ROLE_SCORES["synonym"], f'title matches "{syn}", same job as your "{role}"',
+                                  f"عنوان با «{syn}» می‌خواند که همان «{role}» شماست"))
+                continue
+            if len(stoks) > 1 and score and all(_word_in(x, title, raw_title) for x in stoks) \
+                    and not other([_span(x, title, raw_title) for x in score]):
+                cands.append((ROLE_SCORES["synonym_words"], f'title has all words of "{syn}", same job as your "{role}"',
+                              f"همهٔ کلمه‌های «{syn}» در عنوان هست که همان «{role}» شماست"))
+    if core and len(core) < len(toks) and all(x in ACRONYMS and _word_in(x, title, raw_title) for x in core):
+        jw = next((w for w in title.split(" ") if w in JOB_WORDS and w not in core), None)
+        if jw:
+            t = other([_span(x, title, raw_title) for x in core])
+            cands.append(shared(t) if t else (
+                ROLE_SCORES["acronym"], f'title has "{" ".join(core)}" with "{jw}", close to your "{role}"',
+                f"عنوان «{' '.join(core)}» را همراه «{jw}» دارد؛ نزدیک به «{role}» شما"))
+    if any((len(x) >= 3 or x in ACRONYMS) and _word_in(x, title, raw_title) for x in core):
+        cands.append((ROLE_SCORES["shared"], f'title shares a word with "{role}"', f"عنوان یک کلمه با «{role}» مشترک دارد"))
+    if role != "it" and term_re(role).search(jd):
+        cands.append((ROLE_SCORES["jd"], f'description mentions "{role}"', f"در متن آگهی «{role}» آمده"))
+    return max(cands, key=lambda c: c[0]) if cands else None
+
+
 def rank_one(p, r, today=None):
     """Return (points, reasons_en, matched, reasons_fa, excluded). Every point carries a reason in both languages."""
     today = today or dt.date.today()
@@ -177,20 +361,9 @@ def rank_one(p, r, today=None):
         role = normalize(role)
         if not role:
             continue
-        toks = [x for x in role.split(" ") if len(x) >= 2]
-        core = [x for x in toks if x not in GENERIC]
-        if term_re(role).search(title):
-            v, w, wf = 40, f'title matches "{role}"', f"عنوان با «{role}» یکی است"
-        elif core and all(term_re(x).search(title) for x in toks):
-            v, w, wf = 28, f'title has all words of "{role}"', f"همهٔ کلمه‌های «{role}» در عنوان هست"
-        elif any(len(x) >= 3 and term_re(x).search(title) for x in core):
-            v, w, wf = 12, f'title shares a word with "{role}"', f"عنوان یک کلمه با «{role}» مشترک دارد"
-        elif term_re(role).search(jd):
-            v, w, wf = 8, f'description mentions "{role}"', f"در متن آگهی «{role}» آمده"
-        else:
-            continue
-        if v > best:
-            best, bw, bf = v, w, wf
+        hit = _role_points(role, title, r["title"], jd)
+        if hit and hit[0] > best:
+            best, bw, bf = hit
     if best:
         pts += best
         why.append(f"{bw} (+{best})"); fa.append(f"{bf} (+{best})")

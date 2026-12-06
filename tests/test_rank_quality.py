@@ -315,3 +315,152 @@ def test_stale_ad_is_penalized_with_reason_but_closed_wins():
     assert stale[0] == fresh - 15 and any("may be closed" in w for w in stale[1])
     closed = R.rank_one(p, dict(base, stale=1, live=0))
     assert closed[0] == fresh - 30 and not any("may be closed" in w for w in closed[1])
+
+
+# ---- 8. Role acronyms and fa<->en role synonyms (journey stage 6) ----
+
+def role_pts(role, title, jd=""):
+    """Role points (0 when no tier applies) and the English reason, for one role and one title."""
+    hit = R._role_points(normalize(role), normalize(title), title, normalize(jd))
+    return (hit[0], hit[1]) if hit else (0, "")
+
+
+def test_journey_qa_case_titles():
+    """The stage-6 walkthrough: a junior QA tester in Tehran with one English and one Persian role."""
+    p = P.make(roles=["QA engineer", "کنترل کیفیت"], seniority="junior", locations=["Tehran"])
+    expected = {"Senior QA Automation Lead": True, "کارشناس تست نرم افزار": True, "تستر نرم‌افزار": True,
+                "Software Tester": True, "کارشناس فروش": False, "Data Analyst": False}
+    for title, should in expected.items():
+        pts, why, matched, why_fa, _ = R.rank_one(p, ad(title=title, location="تهران"))
+        assert matched is should, (title, why)
+        assert len(why) == len(why_fa) and all(why_fa)
+        if should:
+            assert int(why[0].rsplit("(+", 1)[1].rstrip(")")) > 0
+        else:
+            assert why[0].startswith("no target role")
+    _, why, *_ = R.rank_one(p, ad(title="کارشناس تست نرم افزار"))
+    assert why[0] == 'title matches "تست نرم افزار", same job as your "qa engineer" (+32)'
+
+
+@pytest.mark.parametrize("role,title,points", [
+    # acronyms: whole words, case-insensitive, also inside "UI/UX"
+    ("QA engineer", "Senior QA Automation Lead", 24),          # acronym + job word: its own tier
+    ("QA engineer", "QA Manager", 24),
+    ("QA engineer", "QA", 12),                                  # acronym alone: shares a word
+    ("QA engineer", "Aqa Trading Co. Clerk", 0),                # "qa" inside a word is not QA
+    ("ui designer", "UI/UX Designer", 32),
+    ("HR manager", "hr specialist", 32),
+    ("ML engineer", "Html Developer", 0),
+    ("IT support", "Make it count: sales rep", 0),              # "it" counts only as upper-case "IT"
+    ("IT support", "IT Specialist", 32),
+    ("BI developer", "BI Analyst", 32),
+    # fa <-> en synonyms
+    ("QA engineer", "Software Tester", 32),
+    ("QA engineer", "کارشناس تست نرم‌افزار", 32),
+    ("software tester", "QA Automation Engineer", 32),
+    ("HR manager", "کارشناس منابع انسانی", 32),
+    ("منابع انسانی", "HR Generalist", 32),
+    ("electrical engineer", "مهندس برق", 32),
+    ("مترجم", "English Translator", 32),
+    ("accountant", "حسابدار انبار", 32),
+    ("courier", "پیک موتوری", 32),
+    ("backend developer", "برنامه‌نویس بک‌اند", 32),
+    ("BI developer", "کارشناس هوش تجاری", 32),
+    ("data scientist", "Data Science Lead", 32),
+    # direct matches keep their points
+    ("QA engineer", "Junior QA Engineer", 40),
+    ("کنترل کیفیت", "کارشناس کنترل کیفیت", 40),
+    # traps: another job's longer title claims the word
+    ("QA engineer", "Penetration Tester", 0),                   # "tester" belongs to security here
+    ("فروش", "پشتیبانی فروش", 12),                              # customer support, not sales: word-share only
+    ("sales representative", "پشتیبانی فروش", 0),
+    ("customer support", "کارشناس پشتیبانی فنی", 0),            # IT support, not customer support
+    ("کارشناس شبکه", "کارشناس شبکه‌های اجتماعی", 12),           # social media, not networks
+    ("network administrator", "کارشناس شبکه‌های اجتماعی", 0),
+    ("بازاریاب", "کارشناس بازاریابی", 12),                      # «بازاریاب» = sales, «بازاریابی» = marketing
+    ("پرستار", "پرستار کودک", 12),                              # nanny, not nurse
+    ("architect", "Software Architect", 12),
+    ("مهندس صنایع", "مهندس صنایع غذایی", 12),                   # food engineering
+    ("recruiter", "کارشناس جذب سرمایه", 0),                     # fundraising, not recruiting
+    ("انباردار", "حسابدار انبار", 0),
+    # families stay separate
+    ("graphic designer", "UI/UX Designer", 12),                 # shares "designer" only
+    ("ui designer", "طراح گرافیک", 0),
+    ("product designer", "Graphic Designer", 12),
+    ("product manager", "Project Manager", 0),
+    ("product manager", "Product Owner", 12),
+    ("sales manager", "Marketing Manager", 0),
+    ("data analyst", "Data Scientist", 12),
+    ("backend developer", "Frontend Developer", 0),
+    ("lawyer", "کارشناس حقوق و دستمزد", 0),                     # payroll («حقوق» = salary)
+    ("secretary", "مسئول دفتر", 0),
+    # a generic word alone is not a job title
+    ("مهندس", "مهندس برق", 0),
+    ("engineer", "Software Engineer", 0),
+    ("مهندس برق", "مهندس مکانیک", 0),
+    # «تست» alone is not a QA synonym: an unrelated lab title does not match a QA role through synonyms.
+    # A role that itself contains «تست» still shares that word (+12), as before.
+    ("QA engineer", "تست کیت آزمایشگاه", 0),
+    ("کنترل کیفیت", "تست کیت آزمایشگاه", 0),
+    ("تست نرم افزار", "تست کیت آزمایشگاه", 12),
+])
+def test_role_match_table(role, title, points):
+    assert role_pts(role, title)[0] == points, role_pts(role, title)
+
+
+def test_synonym_reasons_are_bilingual_and_name_both_titles():
+    p = P.make(roles=["QA engineer"])
+    _, why, matched, why_fa, _ = R.rank_one(p, ad(title="تستر نرم‌افزار"))
+    assert matched and why[0] == 'title matches "تستر", same job as your "qa engineer" (+32)'
+    assert why_fa[0] == "عنوان با «تستر» می‌خواند که همان «qa engineer» شماست (+32)"
+    _, why, _, why_fa, _ = R.rank_one(p, ad(title="Senior QA Automation Lead"))
+    assert why[0] == 'title has "qa" with "automation", close to your "qa engineer" (+24)'
+    assert "qa" in why_fa[0] and "automation" in why_fa[0]
+    _, why, _, why_fa, _ = R.rank_one(P.make(roles=["فروش"]), ad(title="پشتیبانی فروش"))
+    assert why[0] == 'title shares a word with "فروش" but reads as another job ("پشتیبانی فروش") (+12)'
+    assert why_fa[0].endswith("(+12)")
+
+
+def test_direct_match_beats_synonym():
+    assert role_pts("software tester", "Software Tester")[0] == 40
+    s = R.ROLE_SCORES
+    assert s["direct"] > s["synonym"] > s["all_words"] > s["synonym_words"] > s["shared"]
+
+
+def test_role_family_and_synonyms_api():
+    assert R.role_family("QA engineer") == R.role_family("کنترل کیفیت") == R.role_family("تست‌نویس") == "qa"
+    assert R.role_family("Senior Data Analyst") == "data_analyst"           # level words ignored
+    assert R.role_family("كارشناس فروش") == "sales"                          # Arabic kaf normalized
+    assert R.role_family("software engineer") is None and R.role_family("مهندس") is None
+    syn = R.role_synonyms("QA engineer")
+    assert "کنترل کیفیت" in syn and "تست نرم‌افزار" in syn and "software tester" in syn
+    assert "qa engineer" not in [s.lower() for s in syn]
+    assert syn.index("کنترل کیفیت") < syn.index("software tester")         # other language first
+    keys = [R._key(s) for s in syn]
+    assert len(keys) == len(set(keys))                                      # deduplicated after normalization
+    assert "data analyst" not in R.role_synonyms("Senior Data Analyst")
+    fa_syn = R.role_synonyms("تحلیل‌گر داده")
+    assert "data analyst" in fa_syn and not any(R._key(s) == R._key("تحلیلگر داده") for s in fa_syn)
+    assert R.role_synonyms("something unknown") == []
+
+
+def test_roles_json_families_are_disjoint_and_bilingual():
+    import json
+    d = json.loads(R._data("roles.json"))
+    assert len(d["families"]) >= 40
+    owner = {}
+    for f in d["families"]:
+        assert f.get("en") and f.get("fa"), f["id"]
+        for t in f["en"] + f["fa"] + f.get("lookup_only", []):
+            k = R._key(t)
+            assert owner.setdefault(k, f["id"]) == f["id"], f"{t!r} is in {owner[k]} and {f['id']}"
+
+
+def test_every_role_tier_reason_is_bilingual():
+    roles = ["QA engineer", "فروش", "ui designer", "backend developer", "مهندس"]
+    titles = ["Senior QA Automation Lead", "پشتیبانی فروش", "UI/UX Designer", "برنامه‌نویس بک‌اند", "QA", "Backend team"]
+    for role in roles:
+        for title in titles:
+            for jd in ("", f"we need a {role}"):
+                _, why, _, why_fa, _ = R.rank_one(P.make(roles=[role]), ad(title=title, jd=jd))
+                assert len(why) == len(why_fa) and all(why_fa)
