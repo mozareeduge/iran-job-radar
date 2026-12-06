@@ -197,8 +197,10 @@ def test_wizard_offers_persian_titles_for_an_english_role(monkeypatch, capsys):
 
 
 def test_wizard_uses_rank_role_synonyms_when_present(monkeypatch):
-    monkeypatch.setattr(cli.R, "role_synonyms", lambda r: ["حسابدار", "حسابدار ارشد", "accounting", "a", "b", "c", "د", "ه", "و"], raising=False)
-    assert cli.suggest_titles(["accountant"]) == ["حسابدار", "حسابدار ارشد", "د", "ه"]      # other language, at most 4
+    monkeypatch.setattr(cli.R, "role_synonyms", lambda r: ["حسابدار", "حسابدار ارشد", "accounting", "کمک حسابدار", "کارشناس حسابداری",
+                                                       "حسابرس", "دفتردار", "تحویلدار", "د"], raising=False)
+    # other language only, at most 4, and no near-repeats: «کمک حسابدار» only adds a word to «حسابدار»
+    assert cli.suggest_titles(["accountant"]) == ["حسابدار", "کارشناس حسابداری", "حسابرس", "دفتردار"]
     assert cli.suggest_titles(["accountant", "حسابدار"]) == []                               # both written: no question
 
 

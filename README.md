@@ -64,7 +64,8 @@ python -m jobradar mcp jobvision --test                   # یک جست‌وجو
 
 | کارایی | فرمان |
 |---|---|
-| اجرای مجدد و سریع جست‌وجو | `python -m jobradar start` |
+| اجرای مجدد و سریع جست‌وجو | `python -m jobradar start` (در پایان پنل تعاملی را در مرورگر باز می‌کند؛ برای نشان‌کردن و یادداشت پنجره را باز نگه دارید) |
+| فقط گزارش ثابت، بدون پنل | `python -m jobradar start --static` |
 | ثبت رزومه متنی جهت تطبیق مهارت‌ها | `python -m jobradar resume <path/to/cv.txt>` یا `python -m jobradar resume "متن مهارت‌ها"` |
 | ثبت صفحه یا لینکدین | `python -m jobradar linkedin "https://linkedin.com/in/username"` |
 | مشاهده مهارت‌های استخراج‌شده | `python -m jobradar resume --show` |
@@ -141,7 +142,8 @@ Take the token from that MCP's own page (e.g. `https://mcp.cafebazaar.ir/servers
 
 | Task | Command |
 |---|---|
-| Run search & open report | `python -m jobradar start` |
+| Run search & open results | `python -m jobradar start` (ends in the interactive panel; keep the window open to save/hide jobs and write notes, close it or press Ctrl+C when done) |
+| Static report only, no panel | `python -m jobradar start --static` |
 | Add resume / skills for matching | `python -m jobradar resume <file.txt>` or `python -m jobradar resume "skills list"` |
 | Set LinkedIn profile URL | `python -m jobradar linkedin "https://linkedin.com/in/username"` |
 | View current resume skills | `python -m jobradar resume --show` |

@@ -195,11 +195,23 @@ def suggest_titles(roles, limit=4):
             try: got = list(fn(r) or [])
             except Exception: got = []
         cands += got or local_synonyms(r)
-    seen, picked = {_norm(r) for r in roles}, []
+    # Each title is one more search per site, so offer distinct ones: skip a title whose meaningful words are a
+    # subset or superset of one already offered («کارشناس کنترل کیفیت» adds nothing to «کنترل کیفیت»).
+    def core(t):
+        return frozenset(w for w in _norm(t).replace("‌", " ").replace("آ", "ا").split() if w not in _FILLER and len(w) > 1)
+    taken = [core(r) for r in roles]
+    picked = []
     for c_ in cands:
-        if c_ and _is_fa(c_) == has_en and _norm(c_) not in seen:
-            seen.add(_norm(c_)); picked.append(c_)
-    return picked[:limit]
+        k = core(c_) if c_ else frozenset()
+        if not k or _is_fa(c_) != has_en or any(k <= t or t <= k for t in taken):
+            continue
+        taken.append(k); picked.append(c_)
+        if len(picked) == limit:
+            break
+    return picked
+
+
+_FILLER = {"کارشناس", "مهندس", "senior", "junior", "specialist", "expert", "engineer", "developer"}
 
 
 def connect_mcp(ws, source, token=None, url=None):

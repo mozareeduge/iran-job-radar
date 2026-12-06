@@ -1,5 +1,7 @@
 # User journey: walkthrough findings
 
+**Status:** every row below is fixed: the report in PR #2, and the first run, terminal and role matching in the follow-up PR. The walkthrough was re-run in Persian after the fixes.
+
 How this was tested (2026-11-30, v0.2.0):
 - A first-time Persian-speaking user ran `start` in a real terminal with a fresh workspace, answering the setup questions in Persian.
 - The sites could not be reached from the test machine. This is the same situation as a user whose VPN is on (Iranian job sites often block foreign IPs) or whose internet is down.
