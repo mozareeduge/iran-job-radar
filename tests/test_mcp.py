@@ -1,9 +1,18 @@
 import json, pathlib, sys, datetime as dt
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import pytest
-from jobradar import profile as P, store, runner, collectors as C, report as RP, links as LK, mcpsources as M
+from jobradar import profile as P, store, runner, report as RP, links as LK, mcpsources as M
 from jobradar.collectors import Blocked
 from jobradar.mcpclient import Client
+
+TODAY = dt.date(2026, 11, 30)          # every relative date in this file is computed against this, not the wall clock
+
+
+@pytest.fixture(autouse=True)
+def pinned_clock(monkeypatch):
+    """Deterministic on any day and in any timezone; and no test here may call GitHub for an update check."""
+    monkeypatch.setattr(M, "today", lambda: TODAY)
+    monkeypatch.setenv("JOBRADAR_NO_UPDATE_CHECK", "1")
 
 
 # ---------------------------------------------------------------- fake MCP
@@ -164,7 +173,7 @@ def test_each_known_card_shape_is_normalized():
                                  "posted": "2026-11-20", "summary": "وردپرس", "url": "https://ponisha.ir/project/99"},
                      {"description": "وردپرس و المنتور", "bidding_ends": "2099-05-01"})
     assert jj["source_id"] == "payampardaz/tuAEQA" and jj["employment"] == "full-time"
-    assert jj["posted_at"] == (dt.date.today() - dt.timedelta(days=3)).isoformat()
+    assert jj["posted_at"] == (TODAY - dt.timedelta(days=3)).isoformat()
     assert it["company"] == "آکمه" and it["location"] == "تهران"      # Persian first = same merge key as the crawler
     assert it["source_id"] == "it-7" and it["work_mode"] == "onsite" and it["seniority"] == "Mid"
     assert it["salary"] == "30,000,000-40,000,000 Toman/month"
@@ -177,7 +186,7 @@ def test_each_known_card_shape_is_normalized():
 def test_a_jalali_year_is_dropped_not_guessed():
     assert M.date_of("1404-08-05") == "" and M.date_of("2026-11-05") == "2026-11-05"
     assert M.date_of("پنج روز پیش") == ""
-    assert M.date_of(12, days=True) == (dt.date.today() - dt.timedelta(days=12)).isoformat()
+    assert M.date_of(12, days=True) == (TODAY - dt.timedelta(days=12)).isoformat()
     assert M.date_of(12) == ""                       # a number counts as days only where the source says so
 
 
@@ -279,7 +288,7 @@ def test_hub_jobvision_fields_as_they_really_arrive():
             "pay_max_million_toman": 55.0, "remote": False}
     row = M.normalize("jobvision", card)
     assert row["url"] == "https://jobvision.ir/jobs/1609758"          # link is a valid url field
-    assert row["posted_at"] == dt.date.today().isoformat()             # ISO stamp parsed out of the middle
+    assert row["posted_at"] == "2026-11-26"                         # the date of the ISO stamp, not "today"
     assert row["salary"] in ("40-55 million Toman/month", "40.0-55.0 million Toman/month")
     assert row["employment"] == "full-time" and row["live"] is None    # nothing stated = not guessed
     detail = {"location": {"country": "ایران", "province": "تهران", "city": "تهران", "district": "شهرک غرب"},
@@ -291,9 +300,9 @@ def test_hub_jobvision_fields_as_they_really_arrive():
 
 
 def test_relative_persian_age_only_when_the_source_means_days():
-    assert M.date_of("35 روز پیش", days=True) == (dt.date.today() - dt.timedelta(days=35)).isoformat()
-    assert M.date_of("۲ ساعت پیش", days=True) == dt.date.today().isoformat()
-    assert M.date_of("3 days ago", days=True) == (dt.date.today() - dt.timedelta(days=3)).isoformat()
+    assert M.date_of("35 روز پیش", days=True) == (TODAY - dt.timedelta(days=35)).isoformat()
+    assert M.date_of("۲ ساعت پیش", days=True) == TODAY.isoformat()
+    assert M.date_of("3 days ago", days=True) == (TODAY - dt.timedelta(days=3)).isoformat()
     assert M.date_of("35 روز پیش") == ""             # only the sources that post relative dates read it that way
     assert M.date_of("yesterday") == ""
 
@@ -309,7 +318,7 @@ def test_expiry_from_a_countdown_or_stated_flag():
 
 
 def test_serve_stepes_to_a_free_port_when_the_one_asked_for_is_taken(tmp_path):
-    import socket, threading
+    import socket
     from jobradar import report as RP
     taken = socket.socket()
     taken.bind(("127.0.0.1", 0))
@@ -321,3 +330,126 @@ def test_serve_stepes_to_a_free_port_when_the_one_asked_for_is_taken(tmp_path):
     finally:
         srv.server_close()
         taken.close()
+
+
+# ---------------------------------------------------------------- secrets and robustness
+SECRET = "sk_live_ABCDEFGHIJKLMNOP12"
+
+
+def test_mcp_json_is_private_and_written_atomically(tmp_path):
+    import os, stat
+    w = tmp_path / "ws"
+    f = M.save(w, {"jobvision": {"url": "https://hub.example/mcp/jobvision", "token": SECRET}})
+    assert M.load(w)["jobvision"]["token"] == SECRET
+    if os.name != "nt":
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+        f.chmod(0o644)                                   # an old world-readable file is tightened on the next save
+        M.save(w, {"jobvision": {"url": "https://hub.example/mcp/jobvision", "token": "x"}})
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    assert [p.name for p in w.iterdir()] == ["mcp.json"]   # no temp file left behind
+
+
+def test_failed_save_keeps_the_old_file(tmp_path, monkeypatch):
+    import os
+    w = tmp_path / "ws"
+    M.save(w, {"a": {"token": "old"}})
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        M.save(w, {"a": {"token": "new"}})
+    assert M.load(w)["a"]["token"] == "old"
+    assert [p.name for p in w.iterdir()] == ["mcp.json"]
+
+
+def test_mask_shows_only_the_ends():
+    assert M.mask(SECRET) == "sk_l…12"
+    assert M.mask("short") == "***" and M.mask("") == ""
+
+
+class OneShot:
+    """Answers every post with the same response; records the keyword arguments it was given."""
+    def __init__(self, resp):
+        self.resp, self.kw = resp, None
+
+    def post(self, url, **kw):
+        self.kw = kw
+        return self.resp
+
+
+def test_requests_always_carry_a_timeout():
+    http = OneShot(R(200, {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "t"}]}}))
+    Client(http, "https://hub.example/mcp/x", "TOK").request("tools/list")
+    assert http.kw["timeout"] > 0                         # a plain http object gets the client's timeout
+
+    class WithOwnTimeout(OneShot):
+        timeout = 7                                      # collectors.Http adds its own: not passed twice
+    http = WithOwnTimeout(R(200, {"jsonrpc": "2.0", "id": 1, "result": {}}))
+    Client(http, "https://hub.example/mcp/x", "TOK").request("tools/list")
+    assert "timeout" not in http.kw
+
+
+def test_jsonrpc_error_becomes_a_blocked_reason_without_the_token():
+    long = "bad arguments: " + "x" * 500 + f" (Authorization: Bearer {SECRET})"
+    http = OneShot(R(200, {"jsonrpc": "2.0", "id": 1, "error": {"code": -32602, "message": long}}))
+    cli = Client(http, "https://hub.example/mcp/x", SECRET)
+    cli._connected = True                                 # past the handshake: the error belongs to the call itself
+    with pytest.raises(Blocked) as e:
+        cli.request("tools/call", what="search_jobs")
+    reason = e.value.reason
+    assert reason.startswith("MCP search_jobs error: bad arguments")
+    assert SECRET not in reason and len(reason) <= 260
+
+    http = OneShot(R(200, {"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": f"token {SECRET} revoked"}}))
+    with pytest.raises(Blocked) as e:
+        Client(http, "https://hub.example/mcp/x", SECRET).request("tools/list")
+    assert SECRET not in e.value.reason and "sk_l…12" in e.value.reason
+
+
+def test_tool_error_text_is_scrubbed_too():
+    res = {"isError": True, "content": [{"type": "text", "text": f"denied for {SECRET}"}]}
+    http = OneShot(R(200, {"jsonrpc": "2.0", "id": 1, "result": res}))
+    cli = Client(http, "https://hub.example/mcp/x", SECRET)
+    cli._connected = True
+    with pytest.raises(Blocked) as e:
+        cli.call("search_jobs", {})
+    assert SECRET not in e.value.reason and "denied" in e.value.reason
+
+
+def test_oversized_answer_is_refused_before_decoding():
+    from jobradar import mcpclient as MC
+
+    class Declared(R):
+        @property
+        def text(self):                                   # must not be touched
+            raise AssertionError("decoded an oversized body")
+
+        @text.setter
+        def text(self, v):
+            pass
+    big = Declared(200, raw="")
+    big.headers["Content-Length"] = str(MC.MAX_SSE_BYTES + 1)
+    with pytest.raises(Blocked) as e:
+        MC.parse_response(big)
+    assert "too large" in e.value.reason
+
+    raw = Declared(200, raw="")
+    raw.content = b"data: " + b"x" * (MC.MAX_SSE_BYTES + 1)
+    with pytest.raises(Blocked) as e:
+        MC.parse_response(raw)
+    assert "too large" in e.value.reason
+
+
+def test_sse_bytes_are_read_as_utf8():
+    from jobradar import mcpclient as MC
+    msg = {"jsonrpc": "2.0", "id": 1, "result": {"title": "برنامه‌نویس"}}
+    r = R(200, raw="", ctype="text/event-stream")         # requests would guess ISO-8859-1 for this content type
+    r.content = ("event: message\ndata: " + json.dumps(msg, ensure_ascii=False) + "\n\n").encode("utf-8")
+    assert MC.parse_response(r)["result"]["title"] == "برنامه‌نویس"
+
+
+def test_client_info_reports_the_package_version():
+    import jobradar
+    from jobradar import mcpclient as MC
+    assert MC.CLIENT_INFO["version"] == jobradar.__version__

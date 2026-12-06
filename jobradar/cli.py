@@ -1,12 +1,50 @@
-"""python -m jobradar <start|doctor|init|prefs|run|mcp|rank|report|serve|links|export|mark|note|resume|linkedin|check-update>"""
-import argparse, sys, json, pathlib, re
+"""python -m jobradar <start|doctor|init|prefs|run|new|mcp|rank|report|serve|links|export|mark|note|resume|linkedin|check-update>"""
+import argparse, sys, json, pathlib, sqlite3, contextlib, re
 from . import profile as P, store, collectors as C, runner, report as RP, rank as R, links as LK, resume as RS, updater as UP
-from . import mcpsources as M, i18n as I
+from . import mcpsources as M, i18n
+I = i18n
 
 PROBES = {"quera": "https://quera.org/magnet/jobs", "irantalent": "https://www.irantalent.com/", "karboom": "https://karboom.io/jobs"}
 
 
 def out(*a): print(*a, flush=True)
+
+
+def workspace_stats(ws):
+    """What the workspace holds: stored jobs, the last run and how it ended, saved / hidden counts. Read-only."""
+    if not store.db_path(ws).exists():
+        return ["[note] no job database yet (the first run creates it)"]
+    try:
+        c = sqlite3.connect(f"file:{store.db_path(ws).as_posix()}?mode=ro", uri=True)
+        try:
+            n = c.execute("select count(*) from observations").fetchone()[0]
+            last = c.execute("select started, finished, status from runs order by id desc limit 1").fetchone()
+            st = dict(c.execute("select state, count(*) from user_state group by state").fetchall())
+        finally:
+            c.close()
+    except sqlite3.Error as e:
+        return [f"[warn] job database unreadable: {e}"]
+    run = (f"last run {i18n.when(last[1] or last[0])} ({last[2]})" if last else "no run yet")
+    return [f"[ok] workspace: {n} jobs stored · {run} · {st.get('saved', 0)} saved · {st.get('hidden', 0)} hidden"]
+
+
+def mask(token):
+    """Never print a whole secret: 'abcd…yz' (first 4, last 2); short ones are fully hidden."""
+    t = str(token or "")
+    if not t:
+        return "-"
+    return "…" if len(t) <= 8 else f"{t[:4]}…{t[-2:]}"
+
+
+def safe_url(url):
+    """An endpoint URL with any token-like query value masked (some hubs put the key in the URL)."""
+    return re.sub(r"(?i)([?&](?:token|key|api[_-]?key|access_token|auth|secret)=)([^&#]+)", lambda m: m.group(1) + mask(m.group(2)), str(url or ""))
+
+
+def scrub(text, token):
+    """An error message from a server may echo the token back; never print it whole."""
+    t = str(token or "")
+    return str(text).replace(t, mask(t)) if len(t) >= 4 else str(text)
 
 
 def doctor(a):
@@ -34,6 +72,8 @@ def doctor(a):
             pass
     else:
         out("[note] no profile yet"); steps.append("python -m jobradar init --example junior-qa   (or --role \"your role\")")
+    for line in workspace_stats(ws):
+        out(line)
 
     if a.offline:
         out("[skip] network check (--offline)")
@@ -55,7 +95,7 @@ def doctor(a):
                 plan = M.discover(tools, M.SPECS[s])
                 out(f"[ok] {C.NAMES[s]} via MCP ({len(tools)} tools; search = {plan['search']})")
             except C.Blocked as e:
-                out(f"[warn] {C.NAMES[s]} via MCP: {e.reason}. The run will name it as blocked; the other routes still run.")
+                out(f"[warn] {C.NAMES[s]} via MCP: {scrub(e.reason, ep[1])}. The run will name it as blocked; the other routes still run.")
                 steps.append(f"Check the MCP token: python -m jobradar mcp {s} --token <TOKEN>   (or: mcp {s} --clear to disconnect)")
 
         # Check for software updates
@@ -162,11 +202,6 @@ def suggest_titles(roles, limit=4):
     return picked[:limit]
 
 
-def mask(token):
-    t = str(token or "")
-    return "…" + t[-4:] if len(t) > 8 else "****"
-
-
 def connect_mcp(ws, source, token=None, url=None):
     """Save one MCP source's token/url in the workspace's mcp.json (the only place a token is kept)."""
     cfg = M.load(ws)
@@ -179,18 +214,37 @@ def connect_mcp(ws, source, token=None, url=None):
 
 
 def split(s):
-    return [x.strip() for x in s.replace("،", ",").split(",") if x.strip()]
+    """Comma list as people type it: «،» «؛» ";" also separate, edges trimmed (ZWNJ too), repeats dropped."""
+    return i18n.split_list(s)
+
+
+def split_all(values):
+    """argparse append lists: each value may itself be a list ("a، b")."""
+    return i18n.dedupe(x for v in (values or []) for x in split(v))
+
+
+def number(v):
+    """argparse type for counts: Persian / Arabic-Indic digits accepted."""
+    try:
+        return int(i18n.digits(i18n.clean(v)))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {v!r}")
 
 
 def ask(prompt, inp):
     try:
-        return inp(prompt).strip()
+        return i18n.clean(inp(prompt))
     except (EOFError, StopIteration):
         return ""
 
 
+def choice(v):
+    """A typed menu answer, normalized: '۱' -> '1', ' Yes‌' -> 'yes'."""
+    return i18n.digits(i18n.clean(v)).lower()
+
+
 def yesno(v, default):
-    v = v.strip().lower()
+    v = choice(v)
     return True if v in YES else False if v in NO else default
 
 
@@ -211,6 +265,17 @@ def wizard_mcp(lang, ws, inp):
             out(q["mcp_skip"].format(name=nm, src=s))
 
 
+def settle(p, lang=None):
+    """Fix contradictions in the profile and say so (never silently in the person's language)."""
+    lang = lang or p.get("ui_lang", "fa")
+    for _, en, fa in P.reconcile(p):
+        out(("⚠ " + fa) if lang == "fa" else ("note: " + en))
+    return p
+
+
+WARN_TIPS = ("generic_role", "exclude_in_role")
+
+
 def wizard(lang, inp=input, ws=None):
     """Ask the person, in their language, only what changes the results. Agents can skip this with flags.
     Given a workspace, it also offers to connect Jobinja/JobVision through MCP (Enter skips)."""
@@ -229,8 +294,8 @@ def wizard(lang, inp=input, ws=None):
         if yesno(ask(q["syn"].format(lang=other, titles=sep.join(sug)), inp), False):
             roles += sug
             out(q["syn_added"].format(titles=sep.join(sug)))
-    lv = {"1": "junior", "2": "mid", "3": "senior", "۱": "junior", "۲": "mid", "۳": "senior",
-          "junior": "junior", "mid": "mid", "senior": "senior", "جونیور": "junior", "میانی": "mid", "ارشد": "senior"}.get(ask(q["level"], inp).lower(), "mid")
+    lv = {"1": "junior", "2": "mid", "3": "senior",
+          "junior": "junior", "mid": "mid", "senior": "senior", "جونیور": "junior", "میانی": "mid", "ارشد": "senior"}.get(choice(ask(q["level"], inp)), "mid")
     places = split(ask(q["places"], inp))
     remote = yesno(ask(q["remote"], inp), True)
     ronly = yesno(ask(q["remote_only"], inp), False) if remote else False
@@ -260,8 +325,8 @@ def pick_lang(a, inp=input):
         return a.lang
     if not sys.stdin.isatty():
         return "fa"
-    v = ask("Language / زبان:  [1] فارسی   [2] English  (پیش‌فرض/default 1): ", inp).lower()
-    return "en" if v in ("2", "en", "english", "e", "۲", "انگلیسی") else "fa"
+    v = choice(ask("Language / زبان:  [1] فارسی   [2] English  (پیش‌فرض/default 1): ", inp))
+    return "en" if v in ("2", "en", "english", "e", "انگلیسی") else "fa"
 
 
 def init(a):
@@ -273,8 +338,9 @@ def init(a):
     if not flags and sys.stdin.isatty():
         p = wizard(lang, ws=ws)
     else:
-        p = P.make(a.example, a.role, a.seniority, a.location, name=a.name, ui_lang=lang, exclude=a.exclude,
-                   remote_only=True if a.remote_only else None, remote_ok=False if a.no_remote else None)
+        p = P.make(a.example, split_all(a.role), a.seniority, split_all(a.location), name=i18n.clean(a.name), ui_lang=lang,
+                   exclude=split_all(a.exclude), remote_only=True if a.remote_only else None, remote_ok=False if a.no_remote else None)
+    settle(p, lang)
     P.save(ws, p); store.conn(ws).close()
     out(f"workspace ready: {ws}\nprofile: {ws / 'profile.json'}")
     show_prefs(p)
@@ -312,15 +378,19 @@ def prefs(a):
     ws = P.workspace_path(a.workspace)
     try: p = P.load(ws)
     except FileNotFoundError as e: out(str(e)); return 2
+    a.add_role, a.remove_role = split_all(a.add_role), split_all(a.remove_role)
+    a.exclude, a.unexclude = split_all(a.exclude), split_all(a.unexclude)
+    if a.location is not None: a.location = split_all(a.location)
+    fold = lambda xs: {i18n.clean(x).casefold() for x in xs}
     if a.lang: p["ui_lang"] = a.lang
-    if a.add_role: p["target_roles"] += [r for r in a.add_role if r not in p["target_roles"]]
-    if a.remove_role: p["target_roles"] = [r for r in p["target_roles"] if r not in a.remove_role]
+    if a.add_role: p["target_roles"] = i18n.dedupe(p["target_roles"] + a.add_role)
+    if a.remove_role: p["target_roles"] = [r for r in p["target_roles"] if i18n.clean(r).casefold() not in fold(a.remove_role)]
     if a.seniority: p["seniority"] = a.seniority
-    if a.location is not None and a.location: p["locations"] = a.location
+    if a.location: p["locations"] = a.location
     if a.remote is not None: p["remote_ok"] = a.remote == "yes"
     if a.remote_only is not None: p["remote_only"] = a.remote_only == "yes"
-    if a.exclude: p["exclude_words"] = list(dict.fromkeys((p.get("exclude_words") or []) + a.exclude))
-    if a.unexclude: p["exclude_words"] = [w for w in p.get("exclude_words") or [] if w not in a.unexclude]
+    if a.exclude: p["exclude_words"] = i18n.dedupe((p.get("exclude_words") or []) + a.exclude)
+    if a.unexclude: p["exclude_words"] = [w for w in p.get("exclude_words") or [] if i18n.clean(w).casefold() not in fold(a.unexclude)]
     if getattr(a, "clear_resume", False):
         p["resume_path"] = ""; p["resume_skills"] = []
     if getattr(a, "resume", None):
@@ -338,11 +408,16 @@ def prefs(a):
 
     changed = any(x not in (None, [], "") for x in (a.lang, a.add_role, a.remove_role, a.seniority, a.location, a.remote, a.remote_only, a.exclude, a.unexclude,
                                                     getattr(a, "resume", None), getattr(a, "clear_resume", None), getattr(a, "linkedin", None), getattr(a, "clear_linkedin", None)))
-    if changed:
+    fixed = P.reconcile(dict(p))
+    if changed or fixed:
+        settle(p)
         P.save(ws, p); out("saved / ذخیره شد")
         if a.add_role: out("new roles need a new search: python -m jobradar run   |   برای عنوان‌های تازه دوباره run بزنید")
         else: out("ranking changes apply at once: python -m jobradar report   |   رتبه‌بندی بلافاصله عوض می‌شود: report")
     show_prefs(p)
+    lang = p.get("ui_lang", "fa")
+    for tid, en, fa in P.tips(p):
+        if tid in WARN_TIPS: out("⚠ " + (fa if lang == "fa" else en))
     return 0
 
 
@@ -472,7 +547,7 @@ def mcp_cmd(a):
     if a.sources and (a.token or a.url):
         e, f = connect_mcp(ws, a.sources, a.token, a.url)
         cfg = M.load(ws)
-        out(f"connected {a.sources} -> {e['url']}")
+        out(f"connected {a.sources} -> {safe_url(e['url'])}" + (f"  (token {mask(e.get('token'))})" if e.get("token") else ""))
         out(f"token stored in {f} (keep this file private; git never tracks workspace/)")
 
     srcs = [a.sources] if a.sources else list(M.SPECS)
@@ -480,7 +555,7 @@ def mcp_cmd(a):
         for s in srcs:
             ep = M.endpoint(s, cfg)
             backup = "site scanner" if s in C.UNITS else "no other source"
-            out(f"[{'set  ' if ep else ' --   '}] {s}: " + (f"{ep[0]}  (backup: {backup})" if ep
+            out(f"[{'set  ' if ep else ' --   '}] {s}: " + (f"{safe_url(ep[0])}  (token {mask(ep[1])}; backup: {backup})" if ep
                                                             else "NOT CONNECTED (no MCP token)"))
             if not ep:
                 out(f"          connect: python -m jobradar mcp {s} --token <TOKEN>")
@@ -496,7 +571,7 @@ def mcp_cmd(a):
             rc = max(rc, 1)
             continue
         backup = "site scanner" if s in C.UNITS else "no other source"
-        out(f"[ ..  ] {s}: {ep[0]}  (first: MCP, backup: {backup})")
+        out(f"[ ..  ] {s}: {safe_url(ep[0])}  (first: MCP, backup: {backup})")
         conf = {"url": ep[0], "token": ep[1]}
         try:
             tools = M.client(http, conf).tools()
@@ -517,7 +592,7 @@ def mcp_cmd(a):
                 for r in rows[:8]:
                     out(f"          - {r['title']} | {r['company'] or '-'} | {r['location'] or '-'} | {r['salary'] or '-'}")
         except C.Blocked as e:
-            out(f"[FAIL ] {s}: {e.reason}")
+            out(f"[FAIL ] {s}: {scrub(e.reason, ep[1])}")
             out(("          توکن یا آدرس را درست کنید؛ رادار بدون این منبع هم کار می‌کند." if fa
                  else "          Fix the token/URL; the radar still runs without this source."))
             rc = max(rc, 4)
@@ -528,29 +603,98 @@ def mcp_cmd(a):
     return rc
 
 
-def run(a):
+EXIT = {"succeeded": 0, "partial": 3, "blocked": 4, "cancelled": 5}
+
+
+def emit(obj):
+    """The one JSON document an agent reads from stdout."""
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n"); sys.stdout.flush()
+
+
+def _run(a):
+    """(exit code, result dict). Everything human goes through out(); run --json sends that to stderr."""
     ws = P.workspace_path(a.workspace)
     try: p = P.load(ws)
-    except FileNotFoundError as e: out(str(e)); return 2
+    except FileNotFoundError as e: out(str(e)); return 2, {"error": str(e)}
     pr = P.problems(p)
-    if pr: [out(x) for x in pr]; return 2
+    if pr: [out(x) for x in pr]; return 2, {"error": " ".join(pr)}
+    if P.reconcile(dict(p)):
+        settle(p); P.save(ws, p)
     src = [s.strip() for x in (a.sources or []) for s in str(x).split(",") if s.strip()] or None
-    log = (lambda *x: print(*x, file=sys.stderr, flush=True)) if a.json else out   # --json: stdout is the JSON only
     try:
-        res = runner.run(ws, p, C.Http(delay=a.delay), sources=src, resume=a.resume, stop_after_units=a.stop_after_units, pages=a.pages, details=a.details, log=log)
+        res = runner.run(ws, p, C.Http(delay=a.delay), sources=src, resume=a.resume, stop_after_units=a.stop_after_units, pages=a.pages, details=a.details, log=out)
     except ValueError as e:                     # an unknown or not-yet-connected source: say what fixes it
-        log(str(e)); return 2
-    rc = {"succeeded": 0, "partial": 3, "blocked": 4, "cancelled": 5}[res["outcome"]]
-    if a.json:                                  # raw English reasons, as stored: agents read these
-        print(json.dumps(res, ensure_ascii=False), flush=True); return rc
+        out(str(e)); return 2, {"error": str(e)}
+    # people read plain reasons in their language; the result dict (run --json) keeps the raw English ones
     lang = "en" if p.get("ui_lang") == "en" else "fa"
-    out("")
+    out(f"\nRUN {res['run_id']}")
     for line in run_summary(lang, res):
         out(line)
     nxt = "python -m jobradar report" if res["outcome"] in ("succeeded", "partial") else \
         "python -m jobradar run --resume" if res["outcome"] == "cancelled" else "python -m jobradar links"
     out(("قدم بعد" if lang == "fa" else "Next step") + ": " + nxt)
+    return EXIT[res["outcome"]], res
+
+
+def run(a):
+    if not getattr(a, "json", False):
+        return _run(a)[0]
+    real = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):   # logs, progress, and anything a collector prints -> stderr
+        rc, res = _run(a)
+    with contextlib.redirect_stdout(real):
+        emit(res)
     return rc
+
+
+def _new_keys(c):
+    """(started, keys first seen since the latest finished run started), or (None, set()) before any finished run."""
+    r = store.latest_finished_run(c)
+    if not r:
+        return None, set()
+    return r["started"], {x["key"] for x in store.new_since_last_run(c)}
+
+
+def job_json(r):
+    """Stable fields for agents (rank --json, new --json). Add fields; never rename or drop them."""
+    return {"key": r["key"], "score": r["score"], "title": r["title"], "company": r.get("company") or "",
+            "location": r.get("location") or "", "work_mode": r.get("work_mode") or "unknown", "source": r["source"],
+            "url": r.get("url") or "", "posted_at": r.get("posted_at") or "", "why": list(r.get("why") or []),
+            "why_fa": list(r.get("why_fa") or []), "also_on": list(r.get("also_on") or []), "state": r.get("state") or "none",
+            "excluded": r.get("excluded") or "", "first_seen": r.get("first_seen") or ""}
+
+
+def new_cmd(a):
+    """Jobs first seen since the latest finished run started, best first; hidden and excluded ones left out."""
+    ws = P.workspace_path(a.workspace)
+    try: p = P.load(ws)
+    except FileNotFoundError as e:
+        if a.json: print(str(e), file=sys.stderr); emit([]); return 2
+        out(str(e)); return 2
+    lang = p.get("ui_lang", "fa")
+    L = i18n.c(lang)
+    c = store.conn(ws)
+    try: since, keys = _new_keys(c)
+    finally: c.close()
+    rows = []
+    if since:
+        _, ranked = RP.ranked(ws)
+        rows = [r for r in ranked if r["key"] in keys and r["state"] != "hidden" and not r.get("excluded")
+                and (r.get("matched") or a.all) and (a.min_score is None or r["score"] >= a.min_score)]
+        if a.limit is not None:
+            rows = rows[:max(a.limit, 0)]
+    if a.json:
+        emit([job_json(r) for r in rows]); return 0
+    if not since:
+        out(L["new_no_run"]); return 0
+    w = i18n.when(since)
+    w = i18n.num(lang, w) if lang == "fa" else w
+    if not rows:
+        out(L["new_none"].format(when=w)); return 0
+    out(L["new_head"].format(when=w, n=i18n.num(lang, len(rows))))
+    for r in rows:
+        out(f'{i18n.num(lang, r["score"]):>4}  {r["title"]} | {r.get("company") or "-"} | {r["source"]} | {r.get("url") or "-"}')
+    return 0
 
 
 SUMMARY = {
@@ -664,7 +808,7 @@ def start(a):
     else:
         if not sys.stdin.isatty():
             out(m["tty"]); return 2
-        p = wizard(lang, ws=ws); P.save(ws, p); store.conn(ws).close()
+        p = settle(wizard(lang, ws=ws), lang); P.save(ws, p); store.conn(ws).close()
         out(""); show_prefs(p)
         for _, en, fa in P.tips(p): out("- " + (fa if lang == "fa" else en))
     p = P.load(ws)
@@ -711,8 +855,15 @@ def panel(ws, m, rc, static_file):
 
 
 def rank_cmd(a):
-    ws = P.workspace_path(a.workspace); _, rows = RP.ranked(ws)
-    for r in [r for r in rows if r["matched"]][:a.top]:
+    ws = P.workspace_path(a.workspace)
+    try: _, rows = RP.ranked(ws)
+    except FileNotFoundError as e:
+        if getattr(a, "json", False): print(str(e), file=sys.stderr); emit([]); return 2
+        out(str(e)); return 2
+    top = [r for r in rows if r["matched"]][:a.top]
+    if getattr(a, "json", False):
+        emit([job_json(r) for r in top]); return 0
+    for r in top:
         out(f'{r["score"]:>4}  {r["title"]} | {r["company"]} | {r["source"]} | {r["key"]}')
         for w in r["why"]: out(f"        - {w}")
     return 0
@@ -792,18 +943,23 @@ def main(argv=None):
     s.add_argument("--tools", action="store_true", help="list the tools the endpoint publishes")
     s.add_argument("--test", action="store_true", help="run one live search through MCP and print the rows")
     s.add_argument("--keyword", help="search phrase for --test (default: your first profile role)")
-    s.add_argument("--pages", type=int, default=1, help="pages per --test search")
+    s.add_argument("--pages", type=number, default=1, help="pages per --test search")
     s.add_argument("--offline", action="store_true", help="show the configuration only, no network")
     s.set_defaults(f=mcp_cmd)
     s = add("run"); s.add_argument("--resume", action="store_true")
     s.add_argument("--sources", nargs="*", help="run only these: jobinja jobvision irantalent quera ponisha karboom")
-    s.add_argument("--pages", type=int, default=1); s.add_argument("--details", type=int, default=8, help="detail pages fetched per search"); s.add_argument("--delay", type=float, default=1.0)
-    s.add_argument("--stop-after-units", type=int, default=None, help="stop (as if cancelled) after N searches")
-    s.add_argument("--json", action="store_true", help="print the result as JSON (raw reasons) on stdout; progress goes to stderr")
-    s.set_defaults(f=run)
-    s = add("rank"); s.add_argument("--top", type=int, default=15); s.set_defaults(f=rank_cmd)
+    s.add_argument("--pages", type=number, default=1); s.add_argument("--details", type=number, default=8, help="detail pages fetched per search"); s.add_argument("--delay", type=float, default=1.0)
+    s.add_argument("--stop-after-units", type=number, default=None, help="stop (as if cancelled) after N searches")
+    s.add_argument("--json", action="store_true", help="print only the run result as one JSON object (raw reasons); logs go to stderr"); s.set_defaults(f=run)
+    s = add("rank"); s.add_argument("--top", type=number, default=15)
+    s.add_argument("--json", action="store_true", help="print a JSON list with stable fields"); s.set_defaults(f=rank_cmd)
+    s = add("new", help="jobs first seen since the last finished run, best first")
+    s.add_argument("--json", action="store_true", help="print a JSON list with stable fields")
+    s.add_argument("--min-score", type=number, default=None, help="only jobs scoring at least N")
+    s.add_argument("--limit", type=number, default=None, help="at most N jobs")
+    s.add_argument("--all", action="store_true", help="also list new jobs that match none of your roles"); s.set_defaults(f=new_cmd)
     add("report").set_defaults(f=report)
-    s = add("serve"); s.add_argument("--port", type=int, default=8765); s.set_defaults(f=serve)
+    s = add("serve"); s.add_argument("--port", type=number, default=8765); s.set_defaults(f=serve)
     s = add("export"); s.add_argument("--format", choices=["csv", "json"], default="csv"); s.set_defaults(f=export)
     s = add("mark"); s.add_argument("key"); s.add_argument("state", choices=["saved", "hidden", "none"]); s.set_defaults(f=mark)
     s = add("note"); s.add_argument("key"); s.add_argument("text"); s.set_defaults(f=note)

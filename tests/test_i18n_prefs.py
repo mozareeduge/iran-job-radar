@@ -1,4 +1,4 @@
-import json, pathlib, sys
+import pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from jobradar import profile as P, store, rank as R, report as RP, cli, links
 

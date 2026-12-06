@@ -55,7 +55,7 @@ def test_other_reasons_have_a_next_step_and_unknown_stays_raw():
 def test_combined_reason_names_each_channel_and_dedupes_actions():
     raw = "MCP: mcp 401 (token missing or wrong) | site scanner: network error: ConnectionError"
     fa = I.reason("fa", raw, "jobinja")
-    assert "از راه MCP: توکن" in fa and "خواندن مستقیم سایت: اتصال" in fa
+    assert "از راه MCP: توکن" in fa and "اسکنر سایت: اتصال" in fa
     en = I.reason("en", raw + " | site scanner: network error: Timeout", "jobinja")
     assert en.count("Check your internet") == 1 and "mcp jobinja --token" in en
 
@@ -66,7 +66,7 @@ def test_runner_prints_plain_persian_but_stores_raw_reason(tmp_path):
     res = runner.run(tmp_path, P.load(tmp_path), DeadHttp(), sources=["quera"], log=lines.append)
     text = "\n".join(lines)
     assert "BLOCKED" not in text and "ConnectionError" not in text
-    assert "کوئرا مگنت / QA engineer: نشد ← اتصال به سایت برقرار نشد" in text
+    assert "کوئرا مگنت / QA engineer: نشد ← اتصال برقرار نشد" in text
     assert res["outcome"] == "blocked" and "network error: ConnectionError" in res["message"]   # raw for agents
     c = store.conn(tmp_path)
     assert c.execute("select reason from run_units").fetchone()[0] == "network error: ConnectionError"
@@ -85,7 +85,7 @@ def test_run_summary_in_persian_points_to_doctor(tmp_path, capsys, monkeypatch):
     assert cli.main(["-w", str(tmp_path), "run"]) == 4
     o = capsys.readouterr().out
     assert "به هیچ‌کدام از سایت‌ها نرسیدیم" in o and "python -m jobradar doctor" in o and "BLOCKED" not in o
-    assert "ایران‌تلنت، کوئرا مگنت، کاربوم: اتصال به سایت برقرار نشد" in o      # one line for one shared cause
+    assert "ایران‌تلنت، کوئرا مگنت، کاربوم: اتصال برقرار نشد" in o      # one line for one shared cause
 
 
 def test_partial_summary_lists_what_worked_and_what_to_do():
@@ -217,7 +217,7 @@ def test_wizard_connects_jobvision_without_echoing_the_token(tmp_path, capsys):
     cfg = M.load(tmp_path)
     assert cfg["jobvision"]["token"] == token and cfg["jobvision"]["url"].endswith("/jobvision") and "jobinja" not in cfg
     o = capsys.readouterr().out
-    assert token not in o and "…3456" in o and "جاب‌ویژن وصل شد" in o
+    assert token not in o and "secr…56" in o and "جاب‌ویژن وصل شد" in o
 
 
 def test_wizard_mcp_step_defaults_to_no(tmp_path):

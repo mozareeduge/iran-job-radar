@@ -92,7 +92,8 @@ def message(outcome, per):
     return f"{outcome}: " + " | ".join(bad)
 
 
-def run(ws, p, http, sources=None, resume=False, stop_after_units=None, pages=1, details=8, log=print):
+def run(ws, p, http, sources=None, resume=False, stop_after_units=None, pages=1, details=8, log=print,
+        stale_days=store.STALE_DAYS):
     c = store.conn(ws)
     rt = routes(ws)
     sources = check(ws, sources or None)
@@ -115,6 +116,8 @@ def run(ws, p, http, sources=None, resume=False, stop_after_units=None, pages=1,
     c.commit()
     done = {(r["source"], r["unit"]) for r in c.execute("select source,unit from run_units where run_id=? and status='done'", (run_id,))}
     stopped, blocked_now, processed, dead = False, set(), 0, {}   # dead: a channel that failed for a reason
+    keys = store.known_keys(c)          # read once per run, then kept current: rows we already hold are found,
+    labels = {s: {C.NAMES[s]} for s in sources}   # not re-read (their detail pages keep their richer text)
     try:                                                          # this run cannot fix (wrong or missing token)
         for s in sources:
             chans = rt[s]
@@ -125,8 +128,7 @@ def run(ws, p, http, sources=None, resume=False, stop_after_units=None, pages=1,
                     stopped = True
                     break
                 tried = []
-                keys = store.known_keys(c)                # rows we already hold are found, not re-read (their
-                for i, (ch, fn) in enumerate(chans):      # detail pages keep their richer text)
+                for i, (ch, fn) in enumerate(chans):
                     if (s, ch) in dead:                   # config error already seen: do not pay for it again
                         tried.append((ch, dead[(s, ch)]))
                         continue
@@ -141,7 +143,11 @@ def run(ws, p, http, sources=None, resume=False, stop_after_units=None, pages=1,
                             log(L["backup"].format(src=name(s), term=t, via=via(ch), why=I.reason(lang, e.reason, s, act=False)))
                         continue
                     fresh = [r for r in rows if store.obs_key(r) not in keys]
-                    store.upsert(c, fresh, run_id)
+                    store.merge_upsert(c, rows, run_id)       # every returned row is an observation: known rows
+                    skipped = list(getattr(rows, "seen_keys", None) or [])   # refresh too (empty jd keeps the
+                    store.touch(c, skipped, run_id)           # stored text); rows skipped unread still get last_seen
+                    keys.update(store.obs_key(r) for r in rows)
+                    labels[s].update(r["source"] for r in rows)
                     seen = getattr(rows, "seen", 0) + (len(rows) - len(fresh))
                     store.unit(c, run_id, s, t, "done", "", len(rows) + seen, ch)
                     log(L["found"].format(src=name(s), term=t, n=I.num(lang, len(rows) + seen), via=via(ch)) +
@@ -164,6 +170,10 @@ def run(ws, p, http, sources=None, resume=False, stop_after_units=None, pages=1,
         c.commit()
         return {"run_id": run_id, "outcome": "cancelled", "message": "cancelled; continue with: python -m jobradar run --resume", "sources": {}}
     outcome, per = summarize(c, run_id, sources, terms)
+    for s, v in per.items():
+        if v["status"] == "ok":                  # only a fully successful search may call an unseen ad stale
+            for label in labels[s]:
+                store.mark_stale(c, label, stale_days)
     msg = message(outcome, per)
     c.execute("update runs set status=?, finished=?, summary=? where id=?",
               (outcome, store.now(), json.dumps({"message": msg, "sources": per}, ensure_ascii=False), run_id))

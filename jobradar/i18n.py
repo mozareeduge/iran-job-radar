@@ -70,11 +70,17 @@ CLI = {
         "next": "قدم بعد", "ready": "پوشهٔ کار آماده شد", "profile_saved": "پروفایل ذخیره شد",
         "report_written": "گزارش ساخته شد", "open_it": "این فایل را در مرورگر باز کنید",
         "serving": "باز کنید: http://127.0.0.1:{port}/  (برای توقف Ctrl+C؛ فقط روی همین کامپیوتر)",
+        "new_head": "آگهی‌های تازه از آخرین جست‌وجو ({when}): {n} مورد",
+        "new_none": "از آخرین جست‌وجو ({when}) آگهی تازه‌ای با عنوان‌های شما پیدا نشد.",
+        "new_no_run": "هنوز جست‌وجویی تمام نشده. قدم بعد: python -m jobradar run",
     },
     "en": {
         "next": "Next step", "ready": "workspace ready", "profile_saved": "profile saved",
         "report_written": "report written", "open_it": "open this file in your browser",
         "serving": "serving http://127.0.0.1:{port}/  (Ctrl+C to stop; localhost only)",
+        "new_head": "New since the last run ({when}): {n} jobs",
+        "new_none": "No new jobs matching your roles since the last run ({when}).",
+        "new_no_run": "No finished run yet. Next step: python -m jobradar run",
     },
 }
 
@@ -90,24 +96,47 @@ RUN = {
            "blocked": "  {src} / {term}: not reached: {why}"},
 }
 
-# What each block reason means, in plain words, for a person who is not technical, and what to do about it.
+# What each block reason means, in plain words, for a person who is not technical. The report reads this
+# table by key; reason() below builds on it and adds what to do next. Phrases only, no advice: that is ACTIONS.
+REASON_FA = {
+    "http 403": "سایت دسترسی را بست",
+    "http 429": "سایت گفت درخواست‌ها زیاد است",
+    "login wall": "سایت ورود به حساب می‌خواهد؛ رادار هرگز وارد حساب نمی‌شود",
+    "network error": "اتصال برقرار نشد (اینترنت، فیلتر یا قطعی سایت)",
+    "unexpected page format": "شکل صفحهٔ سایت عوض شده",
+    "source down": "سایت در دسترس نبود",
+    "mcp 401": "توکن MCP گم یا خراب است",
+    "mcp 403": "سرور MCP دسترسی را بست",
+    "mcp 404": "آدرس سرور MCP پیدا نشد",
+    "mcp 429": "سرور MCP گفت درخواست‌ها زیاد است",
+    "mcp http": "سرور MCP جواب نداد",
+    "MCP server published no tools": "سرور MCP هیچ ابزاری اعلام نکرد",
+    "MCP server has no job-search tool": "سرور MCP ابزار جست‌وجوی شغل ندارد",
+    "unexpected MCP result shape": "شکل جواب MCP را نشناختیم",
+    "not connected": "وصل نیست (توکن MCP ندارد)",
+    "session expired": "نشست MCP تمام شد",
+}
+F = REASON_FA
 # The raw English reason stays in the database and in --json output (agents read it); people see these.
 # Order matters: the first entry whose key appears in the raw text wins.
 REASONS = [
     # (keys found in the raw reason, Persian, English, action id)
-    (("not connected", "no connected channel"), "وصل نیست (توکن MCP ندارد)", "not connected (no MCP token)", "connect"),
-    (("mcp 401", "token"), "توکن MCP درست نیست", "the MCP token is wrong or missing", "token"),
-    (("mcp 403",), "سرور MCP دسترسی را بست", "the MCP server refused access", "net"),
-    (("mcp 404",), "آدرس سرور MCP پیدا نشد", "the MCP server address was not found", "url"),
-    (("mcp 429", "http 429", "rate limited"), "سایت گفت درخواست‌ها زیاد است", "the site says there were too many requests", "later"),
-    (("network error",), "اتصال به سایت برقرار نشد (اینترنت، فیلتر یا قطعی سایت)", "could not connect to the site", "net"),
-    (("http 403", "access refused"), "سایت دسترسی را بست", "the site refused access", "net"),
-    (("source down", "source unavailable", "mcp http"), "سایت در دسترس نبود", "the site is down right now", "later"),
-    (("login wall",), "سایت ورود به حساب می‌خواهد و رادار هرگز وارد حساب نمی‌شود", "the site asks for a login and the radar never logs in", "manual"),
-    (("unexpected page format",), "شکل صفحهٔ سایت عوض شده", "the site's page layout changed", "update"),
-    (("published no tools", "no job-search tool", "unexpected MCP", "no keyword argument"),
-     "جواب سرور MCP را نشناختیم", "the MCP server's answer was not recognised", "update"),
-    (("session expired",), "نشست MCP تمام شد", "the MCP session expired", "later"),
+    (("not connected", "no connected channel"), F["not connected"], "not connected (no MCP token)", "connect"),
+    (("mcp 401", "token"), F["mcp 401"], "the MCP token is wrong or missing", "token"),
+    (("mcp 403",), F["mcp 403"], "the MCP server refused access", "net"),
+    (("mcp 404",), F["mcp 404"], "the MCP server address was not found", "url"),
+    (("mcp 429",), F["mcp 429"], "the MCP server says there were too many requests", "later"),
+    (("http 429", "rate limited"), F["http 429"], "the site says there were too many requests", "later"),
+    (("network error",), F["network error"], "could not connect to the site", "net"),
+    (("http 403", "access refused"), F["http 403"], "the site refused access", "net"),
+    (("source down", "source unavailable"), F["source down"], "the site is down right now", "later"),
+    (("mcp http",), F["mcp http"], "the MCP server did not answer", "later"),
+    (("login wall",), F["login wall"], "the site asks for a login and the radar never logs in", "manual"),
+    (("unexpected page format",), F["unexpected page format"], "the site's page layout changed", "update"),
+    (("published no tools",), F["MCP server published no tools"], "the MCP server offers no tools", "update"),
+    (("no job-search tool", "no keyword argument"), F["MCP server has no job-search tool"], "the MCP server has no job search", "update"),
+    (("unexpected MCP",), F["unexpected MCP result shape"], "the MCP answer was not understood", "update"),
+    (("session expired",), F["session expired"], "the MCP session expired", "later"),
 ]
 ACTIONS = {
     "net": ("اینترنت را بررسی کنید؛ اگر VPN (فیلترشکن) روشن است خاموشش کنید، چون سایت‌های کاریابی ایرانی اغلب آی‌پی خارج از ایران را می‌بندند.",
@@ -122,8 +151,7 @@ ACTIONS = {
     "manual": ("از لینک‌های جست‌وجوی دستی در گزارش استفاده کنید.", "Use the manual search links in the report."),
     "update": ("نسخهٔ تازهٔ رادار را بگیرید: python -m jobradar check-update", "Get the newest radar: python -m jobradar check-update"),
 }
-REASON_FA = {keys[0]: fa for keys, fa, _, _ in REASONS}        # kept for older callers
-CHANNEL = {"fa": {"MCP": "از راه MCP", "site scanner": "خواندن مستقیم سایت"}, "en": {}}
+CHANNEL = {"fa": {"MCP": "از راه MCP", "site scanner": "اسکنر سایت"}, "en": {}}
 SOURCE_FA = {"jobinja": "جابینجا", "jobvision": "جاب‌ویژن", "irantalent": "ایران‌تلنت", "quera": "کوئرا مگنت",
              "ponisha": "پونیشا", "karboom": "کاربوم"}
 
@@ -201,6 +229,39 @@ FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 def num(lang, n):
     s = str(n)
     return s.translate(FA_DIGITS) if lang == "fa" else s
+
+
+# Typed input: Persian (۰-۹) and Arabic-Indic (٠-٩) digits read as ASCII; «،» «؛» ";" separate like ",".
+ASCII_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+EDGE = " \t\r\n‌‍‎‏﻿"     # spaces, ZWNJ/ZWJ, direction marks, BOM
+
+
+def digits(s):
+    """'۱۲' / '١٢' -> '12'. Everything else is left as typed."""
+    return str(s or "").translate(ASCII_DIGITS)
+
+
+def clean(s):
+    """Trim spaces and stray half-spaces (ZWNJ) or direction marks at the edges; inner ones are kept («نرم‌افزار»)."""
+    return str(s or "").strip(EDGE)
+
+
+def dedupe(items):
+    """Drop repeats case-insensitively, keeping the first spelling and the order."""
+    seen, out = set(), []
+    for x in items:
+        k = clean(x).casefold()
+        if k and k not in seen:
+            seen.add(k); out.append(clean(x))
+    return out
+
+
+def split_list(s):
+    """'کنترل کیفیت، QA engineer؛ tester' -> ['کنترل کیفیت', 'QA engineer', 'tester'] (trimmed, deduplicated)."""
+    s = str(s or "")
+    for sep in ("،", "؛", ";"):
+        s = s.replace(sep, ",")
+    return dedupe(s.split(","))
 
 
 def when(iso_str):
